@@ -5,7 +5,7 @@ import { Nav } from "@/components/Nav";
 import { logout } from "../actions";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  await requireAuth();
+  const user = await requireAuth();
   const requests = countRequests();
   return (
     <div className="shell">
@@ -16,6 +16,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         </div>
         <Nav requests={requests} variant="sidebar" />
         <div className="sidebar-foot">
+          <div className="small" style={{ color: "#94a3b8", overflow: "hidden", textOverflow: "ellipsis" }} title={user.email}>{user.name || user.email}</div>
           <form action={logout}>
             <button>Abmelden</button>
           </form>

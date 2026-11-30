@@ -1,16 +1,17 @@
 import Link from "next/link";
-import { requireAuth } from "@/lib/auth";
+import { listUsers, MIN_PASSWORD, requireAuth } from "@/lib/auth";
 import { Icon } from "@/components/Icons";
 import { centsToInput } from "@/lib/pricing";
 import { getSetting } from "@/lib/repo";
-import { logout, saveSettingsAction } from "@/app/actions";
+import { changePasswordAction, logout, saveSettingsAction } from "@/app/actions";
 import { ActionForm } from "@/components/forms";
 import { PageHead } from "@/components/ui";
 
 export const metadata = { title: "Einstellungen" };
 
 export default async function SettingsPage() {
-  await requireAuth();
+  const user = await requireAuth();
+  const users = listUsers();
   const intakeOn = (process.env.INTAKE_API_KEY ?? "").length >= 16;
   return (
     <>
@@ -45,16 +46,52 @@ export default async function SettingsPage() {
             ) : (
               <p className="alert alert-info">Noch nicht verbunden. Anfragen können Sie bis dahin über „Anfrage erfassen“ selbst eintragen.</p>
             )}
-            <p className="muted small">Die Verbindung wird technisch eingerichtet (Schlüssel <code>INTAKE_API_KEY</code>). Die Website bleibt davon unabhängig.</p>
+            <p className="muted small">Die Website bleibt davon unabhängig: Ist die Buchungsverwaltung nicht erreichbar, gehen Anfragen trotzdem per E-Mail ein.</p>
           </div>
         </section>
 
         <section className="card">
-          <div className="card-head"><h2>Sicherheit</h2></div>
+          <div className="card-head"><h2>Mein Konto</h2></div>
           <div className="card-body stack">
-            <p className="muted small">Das Passwort wird auf dem Server festgelegt. Wird es geändert, werden alle Geräte abgemeldet.</p>
+            <p>Angemeldet als <b>{user.email}</b></p>
+            <ActionForm action={changePasswordAction} resetOnSuccess>
+              <div className="field">
+                <label htmlFor="pw-current">Aktuelles Passwort</label>
+                <input id="pw-current" name="current" type="password" className="input" autoComplete="current-password" required />
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label htmlFor="pw-new">Neues Passwort</label>
+                  <input id="pw-new" name="password" type="password" className="input" autoComplete="new-password" minLength={MIN_PASSWORD} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="pw-repeat">Wiederholen</label>
+                  <input id="pw-repeat" name="repeat" type="password" className="input" autoComplete="new-password" minLength={MIN_PASSWORD} required />
+                </div>
+              </div>
+              <div className="row">
+                <button className="btn btn-primary">Passwort ändern</button>
+                <span className="muted small">Mindestens {MIN_PASSWORD} Zeichen. Andere Geräte werden abgemeldet.</span>
+              </div>
+            </ActionForm>
             <form action={logout}><button className="btn">Abmelden</button></form>
           </div>
+        </section>
+
+        <section className="card">
+          <div className="card-head"><h2>Benutzer</h2></div>
+          <div className="list">
+            {users.map((u) => (
+              <div key={u.id} className="list-item">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600 }}>{u.name || u.email}</div>
+                  {u.name && <div className="muted small">{u.email}</div>}
+                </div>
+                {u.id === user.id && <span className="badge">Sie</span>}
+              </div>
+            ))}
+          </div>
+          <div className="card-body muted small">Neue Benutzer werden auf dem Server angelegt (siehe README, Befehl <code>user.sh add</code>).</div>
         </section>
       </div>
     </>

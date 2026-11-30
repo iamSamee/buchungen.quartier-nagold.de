@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/iamSamee/buchungen.quartier-nagold.de/main/deploy/server-setup.sh | sudo bash
 #
 # Safe to run again: every step checks whether it was already done.
-# It sets up: app folder + secrets, systemd service, deploy permissions, the
+# It sets up: app folder + settings (SMTP copied from the website), systemd service, deploy permissions, the
 # GitHub deploy key (forced command), the first build, Caddy for
 # buchungen.quartier-nagold.de, and the website's link to the booking app.
 set -euo pipefail
@@ -29,18 +29,21 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a
 say "Ordner und Zugangsdaten"
 mkdir -p "$APP_DIR/releases" "$APP_DIR/shared/data"
 ENV_FILE="$APP_DIR/shared/.env.local"
-NEW_PASSWORD=""
 if [ ! -f "$ENV_FILE" ]; then
-  NEW_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-20)
   cat > "$ENV_FILE" <<ENV
-ADMIN_PASSWORD=$NEW_PASSWORD
-SESSION_SECRET=$(openssl rand -hex 32)
+APP_URL=https://$DOMAIN
 DATA_DIR=$APP_DIR/shared/data
 INTAKE_API_KEY=$(openssl rand -hex 32)
 ENV
   echo "angelegt: $ENV_FILE"
 else
-  echo "vorhanden: $ENV_FILE (unverändert)"
+  echo "vorhanden: $ENV_FILE"
+fi
+grep -q '^APP_URL=' "$ENV_FILE" || echo "APP_URL=https://$DOMAIN" >> "$ENV_FILE"
+# E-Mail (Passwort zurücksetzen): SMTP-Zugang der Website übernehmen.
+if ! grep -q '^SMTP_HOST=' "$ENV_FILE" && [ -f "$SITE_ENV" ]; then
+  { echo; echo "# E-Mail-Versand (von der Website übernommen)"; grep -E '^SMTP_(HOST|PORT|ENCRYPTION|USER|PASSWORD|FROM_EMAIL|FROM_NAME)=' "$SITE_ENV"; } >> "$ENV_FILE"
+  echo "SMTP-Zugang von der Website übernommen"
 fi
 INTAKE_API_KEY=$(grep -E '^INTAKE_API_KEY=' "$ENV_FILE" | cut -d= -f2-)
 chown -R deploy:deploy "$APP_DIR"
@@ -114,9 +117,10 @@ fi
 
 say "Fertig"
 echo "Buchungsverwaltung: https://$DOMAIN"
-if [ -n "$NEW_PASSWORD" ]; then
+if [ "$(sudo -u deploy -H "$APP_DIR/current/deploy/user.sh" list | grep -c @ || true)" = 0 ]; then
   echo
-  echo "Passwort für den Kunden (jetzt notieren, wird nicht erneut angezeigt):"
-  echo "    $NEW_PASSWORD"
-  echo "Ändern: ADMIN_PASSWORD in $ENV_FILE, dann: systemctl restart quartier-nagold-buchungen"
+  echo "Noch kein Benutzer. Anlegen mit:"
+  echo "    sudo $APP_DIR/current/deploy/user.sh add name@example.com \"Vorname Nachname\""
 fi
+# Restart so changed settings (SMTP, APP_URL) are picked up.
+systemctl restart quartier-nagold-buchungen

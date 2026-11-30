@@ -9,12 +9,35 @@ Login, eigene Datenbank.
 
 ```bash
 npm install
-cp .env.example .env.local   # ADMIN_PASSWORD eintragen (mind. 10 Zeichen)
+cp .env.example .env.local
+npm run user -- add ich@example.com   # ersten Benutzer anlegen
 npm run dev                  # http://localhost:3100
 npm run build && npm start   # Produktion, Port 3100
 ```
 
 Benötigt **Node.js 22.13+** (nutzt das eingebaute `node:sqlite`, keine native Abhängigkeit).
+
+## Logins
+
+Jeder Benutzer meldet sich mit **E-Mail und Passwort** an. „Passwort vergessen“
+schickt einen Link (60 Minuten gültig, nur einmal nutzbar) über den SMTP-Zugang
+der Website. Unter Einstellungen kann jeder sein Passwort ändern; dabei werden
+andere Geräte abgemeldet.
+
+Benutzer werden per Befehl verwaltet:
+
+```bash
+# auf dem Server
+sudo /var/www/quartier-nagold-buchungen/current/deploy/user.sh add name@example.com "Vorname Nachname"
+sudo /var/www/quartier-nagold-buchungen/current/deploy/user.sh list
+sudo /var/www/quartier-nagold-buchungen/current/deploy/user.sh password name@example.com   # neues Passwort, alle Geräte abmelden
+sudo /var/www/quartier-nagold-buchungen/current/deploy/user.sh remove name@example.com
+
+# lokal
+npm run user -- add name@example.com "Vorname Nachname"
+```
+
+`add` und `password` erzeugen ein zufälliges Passwort und zeigen es einmal an.
 
 ## Funktionen
 
@@ -84,7 +107,7 @@ https://buchungen.quartier-nagold.de (Caddy).
 | Pfad | Inhalt |
 | --- | --- |
 | `/var/www/quartier-nagold-buchungen/current` | aktuelle Version (Symlink auf `releases/…`) |
-| `/var/www/quartier-nagold-buchungen/shared/.env.local` | Passwort, Schlüssel |
+| `/var/www/quartier-nagold-buchungen/shared/.env.local` | Schlüssel, SMTP-Zugang |
 | `/var/www/quartier-nagold-buchungen/shared/data/buchungen.db` | Datenbank – **regelmäßig sichern** |
 
 - **Einrichtung (einmalig, als root):**

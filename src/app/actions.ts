@@ -3,7 +3,8 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { authConfigured, endSession, loginBlocked, passwordMatches, recordLoginFailure, requireAuth, startSession } from "@/lib/auth";
+import { changePassword, checkCredentials, createResetToken, endSession, isBlocked, MIN_PASSWORD, recordHit, requireAuth, resetPassword, startSession } from "@/lib/auth";
+import { appUrl, resetEmail, sendMail } from "@/lib/mail";
 import { formatDate, isIsoDate, nightsBetween } from "@/lib/dates";
 import { parseMoney } from "@/lib/pricing";
 import * as repo from "@/lib/repo";
@@ -16,25 +17,80 @@ const int = (fd: FormData, k: string, fallback = 0) => {
 };
 const refreshAll = () => revalidatePath("/", "layout");
 
-// --- Login ----------------------------------------------------------------------------
+// --- Login & password ------------------------------------------------------------------
 export type FormState = { error?: string; fieldErrors?: Record<string, string>; ok?: string };
 
-export async function login(_prev: FormState, fd: FormData): Promise<FormState> {
-  if (!authConfigured()) return { error: "Noch nicht eingerichtet: ADMIN_PASSWORD fehlt in .env.local (mind. 10 Zeichen)." };
+async function clientIp() {
   const h = await headers();
-  const ip = (h.get("x-forwarded-for") ?? h.get("x-real-ip") ?? "unknown").split(",")[0].trim();
-  if (loginBlocked(ip)) return { error: "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen." };
-  if (!passwordMatches(String(fd.get("password") ?? ""))) {
-    recordLoginFailure(ip);
-    return { error: "Das Passwort ist falsch." };
+  return (h.get("x-forwarded-for") ?? h.get("x-real-ip") ?? "unknown").split(",")[0].trim();
+}
+const passwordProblem = (pw: string, repeat: string) =>
+  pw.length < MIN_PASSWORD ? `Das Passwort muss mindestens ${MIN_PASSWORD} Zeichen haben.` : pw !== repeat ? "Die beiden Passwörter stimmen nicht überein." : null;
+
+export async function login(_prev: FormState, fd: FormData): Promise<FormState> {
+  const ip = await clientIp();
+  const email = str(fd, "email", 200).toLowerCase();
+  // 5 failed attempts per IP or per account in 15 minutes.
+  if (isBlocked(`login-ip:${ip}`, 5, 15) || isBlocked(`login-user:${email}`, 5, 15)) {
+    return { error: "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen oder das Passwort zurücksetzen." };
   }
-  await startSession();
+  const user = await checkCredentials(email, String(fd.get("password") ?? ""));
+  if (!user) {
+    recordHit(`login-ip:${ip}`);
+    recordHit(`login-user:${email}`);
+    return { error: "E-Mail oder Passwort ist falsch." };
+  }
+  await startSession(user.id);
   redirect("/");
 }
 
 export async function logout() {
   await endSession();
   redirect("/login");
+}
+
+export async function requestPasswordReset(_prev: FormState, fd: FormData): Promise<FormState> {
+  const ip = await clientIp();
+  const email = str(fd, "email", 200).toLowerCase();
+  // Same answer whether or not the account exists, so nobody can probe for emails.
+  const done: FormState = { ok: "Falls ein Konto mit dieser E-Mail-Adresse existiert, haben wir einen Link zum Zurücksetzen geschickt. Bitte auch im Spam-Ordner nachsehen." };
+  if (!email) return { error: "Bitte E-Mail-Adresse angeben." };
+  if (isBlocked(`reset-ip:${ip}`, 5, 15) || isBlocked(`reset-user:${email}`, 3, 60)) return done;
+  recordHit(`reset-ip:${ip}`);
+  recordHit(`reset-user:${email}`);
+
+  const reset = createResetToken(email);
+  if (reset) {
+    try {
+      const link = `${appUrl()}/passwort-neu?token=${reset.token}`;
+      await sendMail({ to: reset.user.email, ...resetEmail(reset.user.name, link) });
+    } catch (err) {
+      console.error("[auth] Passwort-Mail konnte nicht gesendet werden:", err);
+      return { error: "Die E-Mail konnte gerade nicht gesendet werden. Bitte später erneut versuchen." };
+    }
+  }
+  return done;
+}
+
+export async function setNewPassword(_prev: FormState, fd: FormData): Promise<FormState> {
+  const password = String(fd.get("password") ?? "");
+  const problem = passwordProblem(password, String(fd.get("repeat") ?? ""));
+  if (problem) return { error: problem };
+  if (!(await resetPassword(str(fd, "token", 200), password))) {
+    return { error: "Der Link ist abgelaufen oder wurde schon benutzt. Bitte einen neuen anfordern." };
+  }
+  redirect("/login?neu=1");
+}
+
+export async function changePasswordAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireAuth();
+  const next = String(fd.get("password") ?? "");
+  const problem = passwordProblem(next, String(fd.get("repeat") ?? ""));
+  if (problem) return { error: problem };
+  if ((await changePassword(user.id, String(fd.get("current") ?? ""), next)) === "wrong") return { error: "Das aktuelle Passwort ist falsch." };
+  // All sessions were ended (also on other devices); start a fresh one here.
+  await startSession(user.id);
+  return { ok: "Passwort geändert. Andere Geräte wurden abgemeldet." };
 }
 
 // --- Bookings --------------------------------------------------------------------------
