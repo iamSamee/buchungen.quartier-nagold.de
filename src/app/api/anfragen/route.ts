@@ -64,6 +64,7 @@ export async function POST(request: Request) {
       paymentStatus: "open",
       paidCents: 0,
       notes: rooms > 1 ? `Gewünschte Anzahl Quartiere: ${rooms}` : "",
+      billingAddress: "",
       extras: [],
     },
     "Anfrage über die Website eingegangen",

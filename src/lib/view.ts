@@ -11,6 +11,7 @@ export function availabilityFor(arrival: string, departure: string, ignoreId?: n
     name: a.name,
     color: a.color,
     maxGuests: a.maxGuests,
+    notes: a.notes,
     busy: findConflicts(a.id, arrival, departure, ignoreId).map((c) => `${c.label} (${formatDateShort(c.start)}–${formatDateShort(c.end)})`),
   }));
 }

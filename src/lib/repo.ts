@@ -20,7 +20,7 @@ const toApartment = (r: Row): Apartment => ({
   active: !!r.active, sort: n(r.sort), notes: s(r.notes),
 });
 const toRate = (r: Row): Rate => ({
-  id: n(r.id), apartmentId: n(r.apartment_id), label: s(r.label), minNights: n(r.min_nights),
+  id: n(r.id), apartmentId: r.apartment_id == null ? null : n(r.apartment_id), label: s(r.label), minNights: n(r.min_nights),
   priceCents: n(r.price_cents), unit: s(r.unit) as Rate["unit"], perPerson: !!r.per_person,
 });
 const toSeason = (r: Row): Season => ({
@@ -44,13 +44,13 @@ const toBookingRow = (r: Row): BookingRow => ({
   company: s(r.company), email: s(r.email), phone: s(r.phone), message: s(r.message), source: s(r.source),
   inquiryType: s(r.inquiry_type), priceOverrideCents: r.price_override_cents == null ? null : n(r.price_override_cents),
   totalCents: n(r.total_cents), depositCents: n(r.deposit_cents), paymentStatus: s(r.payment_status) as Booking["paymentStatus"],
-  paidCents: n(r.paid_cents), notes: s(r.notes), createdAt: s(r.created_at), updatedAt: s(r.updated_at),
+  paidCents: n(r.paid_cents), notes: s(r.notes), billingAddress: s(r.billing_address), createdAt: s(r.created_at), updatedAt: s(r.updated_at),
 });
 
 // --- Reading ----------------------------------------------------------------------
 export const listApartments = (activeOnly = false) =>
   all(`SELECT * FROM apartments ${activeOnly ? "WHERE active = 1" : ""} ORDER BY sort, id`).map(toApartment);
-export const listRates = () => all("SELECT * FROM rates ORDER BY apartment_id, min_nights").map(toRate);
+export const listRates = () => all("SELECT * FROM rates ORDER BY apartment_id IS NOT NULL, apartment_id, min_nights").map(toRate);
 export const listSeasons = () => all("SELECT * FROM seasons ORDER BY start").map(toSeason);
 export const listExtras = (activeOnly = false) =>
   all(`SELECT * FROM extras ${activeOnly ? "WHERE active = 1" : ""} ORDER BY sort, id`).map(toExtra);
@@ -162,11 +162,11 @@ export function createBooking(input: BookingInput, eventText = "Buchung angelegt
     const now = new Date().toISOString();
     const res = run(
       `INSERT INTO bookings (ref, status, apartment_id, arrival, departure, guests, first_name, last_name, company, email, phone, message,
-        source, inquiry_type, price_override_cents, total_cents, deposit_cents, payment_status, paid_cents, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        source, inquiry_type, price_override_cents, total_cents, deposit_cents, payment_status, paid_cents, notes, billing_address, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       newRef(), input.status, input.apartmentId, input.arrival, input.departure, input.guests, input.firstName, input.lastName,
       input.company, input.email, input.phone, input.message, input.source, input.inquiryType, input.priceOverrideCents,
-      computeTotal(input), input.depositCents, input.paymentStatus, input.paidCents, input.notes, now, now,
+      computeTotal(input), input.depositCents, input.paymentStatus, input.paidCents, input.notes, input.billingAddress, now, now,
     );
     const id = Number(res.lastInsertRowid);
     writeExtras(id, input.extras);
@@ -181,10 +181,10 @@ export function updateBooking(id: number, input: BookingInput, eventText = "Buch
     run(
       `UPDATE bookings SET status = ?, apartment_id = ?, arrival = ?, departure = ?, guests = ?, first_name = ?, last_name = ?, company = ?,
         email = ?, phone = ?, message = ?, source = ?, inquiry_type = ?, price_override_cents = ?, total_cents = ?, deposit_cents = ?,
-        payment_status = ?, paid_cents = ?, notes = ?, updated_at = ? WHERE id = ?`,
+        payment_status = ?, paid_cents = ?, notes = ?, billing_address = ?, updated_at = ? WHERE id = ?`,
       input.status, input.apartmentId, input.arrival, input.departure, input.guests, input.firstName, input.lastName, input.company,
       input.email, input.phone, input.message, input.source, input.inquiryType, input.priceOverrideCents, computeTotal(input),
-      input.depositCents, input.paymentStatus, input.paidCents, input.notes, new Date().toISOString(), id,
+      input.depositCents, input.paymentStatus, input.paidCents, input.notes, input.billingAddress, new Date().toISOString(), id,
     );
     writeExtras(id, input.extras);
     addEvent(id, eventText);
@@ -200,6 +200,15 @@ export function setBookingStatus(id: number, status: BookingStatus, apartmentId:
 
 export const deleteBooking = (id: number) => run("DELETE FROM bookings WHERE id = ?", id);
 
+export function setBookingPayment(id: number, paidCents: number, status: Booking["paymentStatus"], eventText: string) {
+  transaction(db(), () => {
+    run("UPDATE bookings SET paid_cents = ?, payment_status = ?, updated_at = ? WHERE id = ?", paidCents, status, new Date().toISOString(), id);
+    addEvent(id, eventText);
+  });
+}
+
+export const setBillingAddress = (id: number, address: string) => run("UPDATE bookings SET billing_address = ? WHERE id = ?", address, id);
+
 // Apartments, rates, seasons, extras, blocks: small CRUD helpers.
 export function saveApartment(a: Omit<Apartment, "id"> & { id?: number }) {
   if (a.id) {
@@ -211,9 +220,10 @@ export function saveApartment(a: Omit<Apartment, "id"> & { id?: number }) {
     a.name, a.color, a.maxGuests, a.minNights, a.active ? 1 : 0, a.sort, a.notes).lastInsertRowid);
 }
 
-export function replaceRates(apartmentId: number, rates: Omit<Rate, "id" | "apartmentId">[]) {
+/** apartmentId null = the standard prices for all apartments. */
+export function replaceRates(apartmentId: number | null, rates: Omit<Rate, "id" | "apartmentId">[]) {
   transaction(db(), () => {
-    run("DELETE FROM rates WHERE apartment_id = ?", apartmentId);
+    run("DELETE FROM rates WHERE apartment_id IS ?", apartmentId);
     const ins = db().prepare("INSERT INTO rates (apartment_id, label, min_nights, price_cents, unit, per_person) VALUES (?, ?, ?, ?, ?, ?)");
     for (const r of rates) ins.run(apartmentId, r.label, r.minNights, r.priceCents, r.unit, r.perPerson ? 1 : 0);
   });

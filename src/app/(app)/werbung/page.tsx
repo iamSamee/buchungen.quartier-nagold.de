@@ -1,0 +1,109 @@
+import { requireAuth } from "@/lib/auth";
+import { formatDateTime } from "@/lib/dates";
+import { failedRecipients, kickCampaigns, listCampaigns, listOptOuts, listRecipients } from "@/lib/campaigns";
+import { mailConfigured } from "@/lib/mail";
+import { optOutAction, removeOptOutAction, stopCampaignAction } from "@/app/actions";
+import { CampaignForm } from "@/components/CampaignForm";
+import { ActionForm, ConfirmButton } from "@/components/forms";
+import { PageHead } from "@/components/ui";
+
+export const metadata = { title: "Werbemails" };
+
+export default async function CampaignsPage() {
+  await requireAuth();
+  kickCampaigns(); // resumes an unfinished send after a server restart
+  const campaigns = listCampaigns();
+  const optouts = listOptOuts();
+  const sending = campaigns.some((c) => c.status === "sending");
+
+  return (
+    <>
+      <PageHead title="Werbemails" subtitle="Angebote und Neuigkeiten an Ihre ehemaligen Gäste – mit Logo und Abmeldelink." />
+
+      <p className="alert alert-info small" style={{ marginBottom: 16 }}>
+        <b>Rechtlich wichtig:</b> Werbung per E-Mail an Bestandskunden ist ohne Einwilligung nur erlaubt für eigene, ähnliche Angebote (Unterkünfte),
+        wenn der Gast nicht widersprochen hat und bei der Buchung darauf hingewiesen wurde, dass er jederzeit widersprechen kann (§ 7 Abs. 3 UWG).
+        Jede E-Mail enthält automatisch einen Abmeldelink; abgemeldete Adressen werden nie wieder angeschrieben. Hinweis am besten in Buchungsbestätigung und Datenschutzerklärung aufnehmen.
+      </p>
+
+      {!mailConfigured() ? (
+        <p className="alert alert-warning">Der E-Mail-Versand ist auf dem Server noch nicht eingerichtet (SMTP-Zugang fehlt).</p>
+      ) : (
+        <CampaignForm past={listRecipients(true)} all={listRecipients(false)} />
+      )}
+
+      <div className="grid-2" style={{ marginTop: 16 }}>
+        <section className="card">
+          <div className="card-head"><h2>Bisherige Werbemails</h2>{sending && <><span className="spacer" /><a href="/werbung" className="btn btn-sm">Aktualisieren</a></>}</div>
+          {campaigns.length === 0 ? (
+            <div className="empty">Noch keine Werbemails versendet.</div>
+          ) : (
+            <div className="list">
+              {campaigns.map((c) => {
+                const failed = c.failed ? failedRecipients(c.id) : [];
+                return (
+                  <div key={c.id} className="list-item" style={{ display: "block" }}>
+                    <div className="row">
+                      <b style={{ flex: 1 }}>{c.subject}</b>
+                      <span className={`badge ${c.status === "sending" ? "badge-option" : c.status === "done" ? "badge-paid" : ""}`}>
+                        {c.status === "sending" ? "wird gesendet" : c.status === "done" ? "fertig" : "gestoppt"}
+                      </span>
+                    </div>
+                    <div className="muted small">
+                      {formatDateTime(c.createdAt)} · {c.sent} von {c.total} gesendet{c.failed ? ` · ${c.failed} fehlgeschlagen` : ""}{c.pending ? ` · ${c.pending} ausstehend` : ""}
+                    </div>
+                    {c.status === "sending" && (
+                      <>
+                        <div className="occ" style={{ marginTop: 6 }}><i style={{ width: `${Math.round(((c.total - c.pending) / Math.max(1, c.total)) * 100)}%` }} /></div>
+                        <form action={stopCampaignAction} style={{ marginTop: 8 }}>
+                          <input type="hidden" name="id" value={c.id} />
+                          <ConfirmButton label="Versand stoppen" confirmLabel="Wirklich stoppen?" />
+                        </form>
+                      </>
+                    )}
+                    {failed.length > 0 && (
+                      <details className="small" style={{ marginTop: 6 }}>
+                        <summary className="muted" style={{ cursor: "pointer" }}>Fehlgeschlagene anzeigen</summary>
+                        <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{failed.map((f) => <li key={f.email}>{f.email}: {f.error}</li>)}</ul>
+                      </details>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <section className="card">
+          <div className="card-head"><h2>Abgemeldet / keine Werbung</h2><span className="spacer" /><span className="muted small">{optouts.length}</span></div>
+          <div className="card-body">
+            <ActionForm action={optOutAction} resetOnSuccess>
+              <div className="row">
+                <input name="email" type="email" className="input" placeholder="E-Mail-Adresse sperren" style={{ flex: 1, width: "auto" }} required aria-label="E-Mail-Adresse" />
+                <button className="btn">Sperren</button>
+              </div>
+            </ActionForm>
+          </div>
+          {optouts.length > 0 && (
+            <div className="list" style={{ borderTop: "1px solid var(--border)" }}>
+              {optouts.map((o) => (
+                <div key={o.email} className="list-item">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{o.email}</div>
+                    <div className="muted small">{o.source === "manuell" ? "von Hand gesperrt" : "selbst abgemeldet"} · {formatDateTime(o.at)}</div>
+                  </div>
+                  {o.source === "manuell" && (
+                    <form action={removeOptOutAction}>
+                      <input type="hidden" name="email" value={o.email} />
+                      <ConfirmButton label="Entsperren" className="btn btn-sm" />
+                    </form>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}

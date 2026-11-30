@@ -4,10 +4,12 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { changePassword, checkCredentials, createResetToken, endSession, isBlocked, MIN_PASSWORD, recordHit, requireAuth, resetPassword, startSession } from "@/lib/auth";
-import { appUrl, resetEmail, sendMail } from "@/lib/mail";
+import { appUrl, guestMailHtml, resetEmail, sendMail } from "@/lib/mail";
 import { formatDate, isIsoDate, nightsBetween } from "@/lib/dates";
-import { parseMoney } from "@/lib/pricing";
+import { formatMoney, parseMoney } from "@/lib/pricing";
 import * as repo from "@/lib/repo";
+import * as invoices from "@/lib/invoices";
+import * as camp from "@/lib/campaigns";
 import { BLOCKING_STATUSES, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
 
 const str = (fd: FormData, k: string, max = 2000) => String(fd.get(k) ?? "").trim().slice(0, max);
@@ -140,6 +142,7 @@ function readBooking(fd: FormData): { input: repo.BookingInput; errors: Record<s
     paymentStatus: PAYMENTS.includes(payment) ? payment : "open",
     paidCents: parseMoney(fd.get("paid")) ?? 0,
     notes: str(fd, "notes", 5000),
+    billingAddress: str(fd, "billingAddress", 500),
     extras: parseExtras(String(fd.get("extras") ?? "[]")),
   };
 
@@ -248,7 +251,7 @@ export async function saveApartmentAction(_prev: FormState, fd: FormData): Promi
   const name = str(fd, "name", 80);
   if (!name) return { error: "Bitte einen Namen angeben." };
   const color = /^#[0-9a-f]{6}$/i.test(str(fd, "color")) ? str(fd, "color") : "#2563eb";
-  const aptId = repo.saveApartment({
+  repo.saveApartment({
     id: id || undefined,
     name,
     color,
@@ -259,7 +262,16 @@ export async function saveApartmentAction(_prev: FormState, fd: FormData): Promi
     notes: str(fd, "notes", 1000),
   });
 
-  // Price tiers come as parallel arrays.
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
+/** Price tiers of one apartment, or the standard tiers (empty apartmentId). They come as parallel arrays. */
+export async function saveRatesAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const raw = str(fd, "apartmentId");
+  const apartmentId = raw ? Number(raw) : null;
+  if (apartmentId != null && !repo.listApartments().some((a) => a.id === apartmentId)) return { error: "Unbekanntes Quartier." };
   const labels = fd.getAll("rateLabel").map(String);
   const mins = fd.getAll("rateMin").map(Number);
   const prices = fd.getAll("ratePrice");
@@ -274,9 +286,10 @@ export async function saveApartmentAction(_prev: FormState, fd: FormData): Promi
       perPerson: perPerson[i] === "1",
     }))
     .filter((r): r is typeof r & { priceCents: number } => r.priceCents != null);
-  repo.replaceRates(aptId, rates);
+  if (apartmentId == null && rates.length === 0) return { error: "Die Standardpreise brauchen mindestens eine Stufe." };
+  repo.replaceRates(apartmentId, rates);
   refreshAll();
-  return { ok: "Gespeichert." };
+  return { ok: apartmentId == null ? "Standardpreise gespeichert." : rates.length ? "Eigene Preise gespeichert." : "Eigene Preise entfernt – es gelten die Standardpreise." };
 }
 
 export async function addSeasonAction(_prev: FormState, fd: FormData): Promise<FormState> {
@@ -332,4 +345,184 @@ export async function saveSettingsAction(_prev: FormState, fd: FormData): Promis
   repo.setSetting("default_deposit_cents", String(deposit));
   refreshAll();
   return { ok: "Gespeichert." };
+}
+
+// --- Invoices ------------------------------------------------------------------------------
+const VAT_RATES = [0, 7, 19];
+const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(e);
+
+export async function createInvoiceAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const bookingId = int(fd, "bookingId");
+  const booking = repo.getBooking(bookingId);
+  if (!booking) return { error: "Diese Buchung gibt es nicht mehr." };
+
+  const descriptions = fd.getAll("lineDescription").map((v) => String(v).trim().slice(0, 500));
+  const amounts = fd.getAll("lineAmount");
+  const rates = fd.getAll("lineVat").map(Number);
+  const lines = descriptions
+    .map((description, i) => ({ description, amountCents: parseMoney(amounts[i]), vatRate: VAT_RATES.includes(rates[i]) ? rates[i] : 0 }))
+    .filter((l) => l.description || l.amountCents);
+  if (!lines.length) return { error: "Die Rechnung braucht mindestens eine Position." };
+  if (lines.some((l) => !l.description || l.amountCents == null)) return { error: "Bitte bei jeder Position Beschreibung und Betrag angeben." };
+
+  const recipient = str(fd, "recipient", 600);
+  const recipientEmail = str(fd, "recipientEmail", 200);
+  const issueDate = str(fd, "issueDate", 10);
+  const dueDate = str(fd, "dueDate", 10);
+  const serviceStart = str(fd, "serviceStart", 10);
+  const serviceEnd = str(fd, "serviceEnd", 10);
+  if (!recipient) return { error: "Bitte den Rechnungsempfänger angeben." };
+  if (recipientEmail && !validEmail(recipientEmail)) return { error: "Die E-Mail-Adresse sieht nicht vollständig aus." };
+  if (!isIsoDate(issueDate) || !isIsoDate(dueDate)) return { error: "Bitte Rechnungsdatum und Zahlungsziel angeben." };
+  if ((serviceStart && !isIsoDate(serviceStart)) || (serviceEnd && !isIsoDate(serviceEnd))) return { error: "Bitte einen gültigen Leistungszeitraum angeben." };
+
+  const inv = invoices.createInvoice({
+    bookingId,
+    recipient,
+    recipientEmail,
+    issueDate,
+    dueDate,
+    serviceStart,
+    serviceEnd,
+    lines: lines as { description: string; amountCents: number; vatRate: number }[],
+    paidBeforeCents: parseMoney(fd.get("paidBefore")) ?? 0,
+    note: str(fd, "note", 2000),
+  });
+  if (fd.get("saveAddress") === "on") {
+    // Keep the address lines (without the name/company lines) on the booking for next time.
+    const nameLines = new Set([booking.company, `${booking.firstName} ${booking.lastName}`.trim()].filter(Boolean));
+    repo.setBillingAddress(bookingId, recipient.split("\n").filter((l) => !nameLines.has(l.trim())).join("\n"));
+  }
+  repo.addEvent(bookingId, `Rechnung ${inv.number} erstellt (${formatMoney(inv.totalCents)})`);
+  refreshAll();
+  redirect(`/rechnungen/${inv.id}?neu=1`);
+}
+
+export async function sendInvoiceAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireAuth();
+  const inv = invoices.getInvoice(int(fd, "id"));
+  if (!inv) return { error: "Diese Rechnung gibt es nicht mehr." };
+  const to = str(fd, "to", 200);
+  const subject = str(fd, "subject", 200);
+  const text = str(fd, "text", 5000);
+  if (!validEmail(to)) return { error: "Bitte eine gültige Empfänger-Adresse angeben." };
+  if (!subject || !text) return { error: "Bitte Betreff und Text ausfüllen." };
+  try {
+    const pdf = await invoices.renderInvoicePdf(inv);
+    await sendMail({
+      to,
+      bcc: fd.get("copy") === "on" ? user.email : undefined,
+      replyTo: inv.issuer.email || undefined,
+      subject,
+      text,
+      html: guestMailHtml(text),
+      logo: true,
+      attachments: [{ filename: `Rechnung-${inv.number}.pdf`, content: Buffer.from(pdf), contentType: "application/pdf" }],
+    });
+  } catch (err) {
+    console.error("[rechnung] Versand fehlgeschlagen:", err);
+    return { error: `Die E-Mail konnte nicht gesendet werden: ${(err as Error).message}` };
+  }
+  invoices.markInvoiceSent(inv.id, to);
+  if (inv.bookingId) repo.addEvent(inv.bookingId, `Rechnung ${inv.number} per E-Mail an ${to} gesendet`);
+  refreshAll();
+  return { ok: `Rechnung an ${to} gesendet.` };
+}
+
+export async function invoiceStatusAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const inv = invoices.getInvoice(int(fd, "id"));
+  const status = str(fd, "status");
+  if (!inv || !["issued", "paid", "cancelled"].includes(status)) return { error: "Aktion nicht möglich." };
+  invoices.setInvoiceStatus(inv.id, status as "issued" | "paid" | "cancelled");
+  const booking = inv.bookingId ? repo.getBooking(inv.bookingId) : null;
+  if (booking) {
+    if (status === "paid") {
+      // Record the payment on the booking too.
+      const paid = Math.max(booking.paidCents, inv.totalCents);
+      repo.setBookingPayment(booking.id, paid, paid >= booking.totalCents ? "paid" : "partial", `Rechnung ${inv.number} als bezahlt markiert`);
+    } else {
+      repo.addEvent(booking.id, status === "cancelled" ? `Rechnung ${inv.number} storniert` : `Rechnung ${inv.number} wieder auf „offen“ gesetzt`);
+    }
+  }
+  refreshAll();
+  return { ok: status === "paid" ? "Als bezahlt markiert." : status === "cancelled" ? "Rechnung storniert." : "Wieder offen." };
+}
+
+export async function saveInvoiceSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const vat = (k: string, fallback: number) => (VAT_RATES.includes(int(fd, k, fallback)) ? int(fd, k, fallback) : fallback);
+  const email = str(fd, "email", 200);
+  if (email && !validEmail(email)) return { error: "Die E-Mail-Adresse sieht nicht vollständig aus." };
+  invoices.saveIssuer({
+    name: str(fd, "name", 120),
+    owner: str(fd, "owner", 120),
+    address: str(fd, "address", 300),
+    phone: str(fd, "phone", 60),
+    email,
+    website: str(fd, "website", 120),
+    taxNumber: str(fd, "taxNumber", 40),
+    vatId: str(fd, "vatId", 40),
+    bank: str(fd, "bank", 80),
+    iban: str(fd, "iban", 40).replace(/\s+/g, " ").toUpperCase(),
+    bic: str(fd, "bic", 20).toUpperCase(),
+    smallBusiness: fd.get("smallBusiness") === "on",
+  });
+  invoices.saveInvoiceSettings({
+    prefix: str(fd, "prefix", 12).replace(/[^\w-]/g, ""),
+    dueDays: Math.min(90, Math.max(0, int(fd, "dueDays", 14))),
+    vatAccommodation: vat("vatAccommodation", 7),
+    vatExtras: vat("vatExtras", 19),
+    note: str(fd, "note", 1000),
+  });
+  refreshAll();
+  return { ok: "Rechnungsdaten gespeichert." };
+}
+
+// --- Promotional emails ---------------------------------------------------------------------------
+export async function sendCampaignAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireAuth();
+  const subject = str(fd, "subject", 200);
+  const body = str(fd, "body", 10000);
+  const mode = str(fd, "mode");
+  if (!subject || !body) return { error: "Bitte Betreff und Text ausfüllen." };
+
+  if (mode === "test") {
+    try {
+      await sendMail(camp.campaignMail(`[Test] ${subject}`, body, { email: user.email, firstName: user.name.split(" ")[0] ?? "", name: user.name }));
+    } catch (err) {
+      return { error: `Testmail fehlgeschlagen: ${(err as Error).message}` };
+    }
+    return { ok: `Testmail an ${user.email} gesendet. So sieht sie für Ihre Gäste aus.` };
+  }
+
+  const chosen = new Set(fd.getAll("email").map((e) => String(e).toLowerCase()));
+  const recipients = camp.listRecipients(fd.get("onlyPast") === "1").filter((r) => chosen.has(r.email));
+  if (!recipients.length) return { error: "Bitte mindestens einen Empfänger auswählen." };
+  camp.createCampaign(subject, body, user.email, recipients);
+  camp.kickCampaigns();
+  revalidatePath("/werbung");
+  return { ok: `Versand gestartet: ${recipients.length} E-Mail${recipients.length === 1 ? "" : "s"}. Der Fortschritt steht unten bei „Bisherige Werbemails“.` };
+}
+
+export async function stopCampaignAction(fd: FormData) {
+  await requireAuth();
+  camp.stopCampaign(int(fd, "id"));
+  revalidatePath("/werbung");
+}
+
+export async function optOutAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const email = str(fd, "email", 200).toLowerCase();
+  if (!validEmail(email)) return { error: "Bitte eine gültige E-Mail-Adresse angeben." };
+  camp.addOptOut(email, "manuell");
+  revalidatePath("/werbung");
+  return { ok: `${email} bekommt keine Werbemails mehr.` };
+}
+
+export async function removeOptOutAction(fd: FormData) {
+  await requireAuth();
+  camp.removeOptOut(str(fd, "email", 200));
+  revalidatePath("/werbung");
 }

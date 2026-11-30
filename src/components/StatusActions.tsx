@@ -1,63 +1,75 @@
 "use client";
 /**
- * Quick actions for one booking: confirm or reserve in a free apartment, decline,
- * cancel. Apartments that are taken in the period are shown but disabled.
+ * Quick actions for one booking: pick a quartier by hand (Quartier 1-10) and
+ * confirm or reserve, decline, cancel. Quartiers that are taken in the period are
+ * listed but cannot be picked.
  */
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { changeStatus, type FormState } from "@/app/actions";
 import type { BookingStatus } from "@/lib/types";
 
-export type AptAvailability = { id: number; name: string; color: string; maxGuests: number; busy: string[] };
+export type AptAvailability = { id: number; name: string; color: string; maxGuests: number; notes: string; busy: string[] };
 
-function StatusButton({ id, status, apartmentId, label, className, action }: {
-  id: number; status: BookingStatus; apartmentId?: number; label: string; className: string; action: (fd: FormData) => void;
+function StatusButton({ id, status, label, className, action }: {
+  id: number; status: BookingStatus; label: string; className: string; action: (fd: FormData) => void;
 }) {
   return (
     <form action={action} style={{ display: "contents" }}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="status" value={status} />
-      {apartmentId != null && <input type="hidden" name="apartmentId" value={apartmentId} />}
       <button className={className}>{label}</button>
     </form>
   );
 }
 
-export function StatusActions({ id, status, guests, apartmentId, apartments, compact }: {
-  id: number; status: BookingStatus; guests: number; apartmentId: number | null; apartments: AptAvailability[]; compact?: boolean;
+export function StatusActions({ id, status, guests, apartmentId, apartments }: {
+  id: number; status: BookingStatus; guests: number; apartmentId: number | null; apartments: AptAvailability[];
 }) {
   const [state, action, pending] = useActionState<FormState, FormData>(changeStatus, {});
   const open = status === "request" || status === "option";
+  const free = apartments.filter((a) => a.busy.length === 0);
+  const current = apartments.find((a) => a.id === apartmentId && a.busy.length === 0);
+  const [selected, setSelected] = useState<number | "">(current?.id ?? free[0]?.id ?? "");
+  const sel = apartments.find((a) => a.id === selected);
 
   return (
     <div className="stack" style={{ gap: 10 }} aria-busy={pending || undefined}>
       {open && (
-        <div className="avail-list">
-          {apartments.map((a) => {
-            const free = a.busy.length === 0;
-            const tooMany = guests > a.maxGuests;
-            const isCurrent = a.id === apartmentId;
-            return (
-              <div key={a.id} className={`avail-item${free ? "" : " busy"}`}>
-                <span className="dot" style={{ background: a.color }} />
-                <div className="grow">
-                  <div style={{ fontWeight: 600 }}>{a.name}{isCurrent && status === "option" ? " · reserviert" : ""}</div>
-                  <div className="small" style={{ color: free ? "var(--success)" : "var(--danger)" }}>
-                    {free ? "Frei im Zeitraum" : `Belegt: ${a.busy.join(", ")}`}
-                    {free && tooMany && <span style={{ color: "var(--warning)" }}> · nur {a.maxGuests} Pers. vorgesehen</span>}
-                  </div>
-                </div>
-                {free && (
-                  <div className="row" style={{ gap: 6 }}>
-                    {!(isCurrent && status === "option") && !compact && (
-                      <StatusButton id={id} status="option" apartmentId={a.id} label="Reservieren" className="btn btn-sm" action={action} />
-                    )}
-                    <StatusButton id={id} status="confirmed" apartmentId={a.id} label="Bestätigen" className="btn btn-sm btn-success" action={action} />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <form action={action} className="stack" style={{ gap: 8 }}>
+          <input type="hidden" name="id" value={id} />
+          <div className="field">
+            <label htmlFor={`apt-${id}`}>Quartier zuteilen</label>
+            <select id={`apt-${id}`} name="apartmentId" className="select" value={selected} onChange={(e) => setSelected(e.target.value ? Number(e.target.value) : "")} required>
+              {free.length === 0 && <option value="">Kein Quartier frei</option>}
+              {apartments.map((a) => (
+                <option key={a.id} value={a.id} disabled={a.busy.length > 0}>
+                  {a.name}{a.notes ? ` (${a.notes})` : ""} – {a.busy.length ? "belegt" : "frei"}
+                  {a.id === apartmentId && status === "option" ? " · reserviert" : ""}
+                </option>
+              ))}
+            </select>
+            <span className="small muted">
+              {free.length} von {apartments.length} Quartieren frei im Zeitraum
+              {sel && guests > sel.maxGuests && <span style={{ color: "var(--warning)" }}> · {sel.name} ist nur für {sel.maxGuests} Pers. vorgesehen</span>}
+            </span>
+          </div>
+          {free.length > 0 && (
+            <div className="row" style={{ gap: 6 }}>
+              <button name="status" value="confirmed" className="btn btn-sm btn-success" disabled={!selected}>Bestätigen</button>
+              {!(status === "option" && selected === apartmentId) && (
+                <button name="status" value="option" className="btn btn-sm" disabled={!selected}>Reservieren</button>
+              )}
+            </div>
+          )}
+          {apartments.some((a) => a.busy.length) && (
+            <details className="small">
+              <summary className="muted" style={{ cursor: "pointer" }}>Belegte Quartiere anzeigen</summary>
+              <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                {apartments.filter((a) => a.busy.length).map((a) => <li key={a.id}><b>{a.name}</b>: {a.busy.join(", ")}</li>)}
+              </ul>
+            </details>
+          )}
+        </form>
       )}
 
       <div className="row">

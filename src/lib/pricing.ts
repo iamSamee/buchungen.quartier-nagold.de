@@ -22,6 +22,16 @@ export function parseMoney(input: unknown): number | null {
 }
 export const centsToInput = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2).replace(".", ","));
 
+/** The price tiers of an apartment: its own, or else the standard tiers (apartmentId null). None while unassigned. */
+export function ratesFor(rates: Rate[], apartmentId: number | null): Rate[] {
+  if (apartmentId == null) return [];
+  const own = rates.filter((r) => r.apartmentId === apartmentId);
+  return own.length ? own : rates.filter((r) => r.apartmentId == null);
+}
+
+/** VAT contained in a gross amount. */
+export const vatOfGross = (grossCents: number, rate: number) => (rate > 0 ? Math.round((grossCents * rate) / (100 + rate)) : 0);
+
 /** The tier that applies to a stay: the one with the highest minimum length that is still reached. */
 export function pickRate(rates: Rate[], nights: number): Rate | null {
   if (rates.length === 0) return null;
@@ -66,7 +76,7 @@ export function calculateQuote(input: {
 }): Quote {
   const nights = Math.max(0, nightsBetween(input.arrival, input.departure));
   const guests = Math.max(1, input.guests || 1);
-  const rates = input.rates.filter((r) => r.apartmentId === input.apartmentId);
+  const rates = ratesFor(input.rates, input.apartmentId);
   const rate = nights > 0 ? pickRate(rates, nights) : null;
   const lines: PriceLine[] = [];
   let calculated = 0;

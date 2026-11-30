@@ -35,6 +35,7 @@ export default async function NewBookingPage({ searchParams }: { searchParams: P
           paymentStatus: "open",
           paidCents: 0,
           notes: "",
+          billingAddress: "",
           extras: [],
         }}
       />

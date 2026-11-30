@@ -4,18 +4,41 @@
  * SMTP_FROM_EMAIL, SMTP_FROM_NAME).
  */
 import "server-only";
-import nodemailer from "nodemailer";
+import path from "node:path";
+import nodemailer, { type Transporter } from "nodemailer";
 
 export const mailConfigured = () => !!(process.env.SMTP_HOST && (process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER));
 
 /** Public address of this app, for links in emails. Never taken from the request (Host header). */
 export const appUrl = () => (process.env.APP_URL || "https://buchungen.quartier-nagold.de").replace(/\/+$/, "");
 
-export async function sendMail(msg: { to: string; subject: string; text: string; html: string }): Promise<void> {
+export type Attachment = { filename: string; content: Buffer; contentType?: string };
+export type MailMessage = {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  bcc?: string;
+  replyTo?: string;
+  attachments?: Attachment[];
+  headers?: Record<string, string>;
+  /** Shows the logo at the top of the HTML (embedded, so it also shows when remote images are blocked). */
+  logo?: boolean;
+};
+
+/** The small logo, served from public/. Embedded as cid:logo@quartier-nagold. */
+const LOGO_PATH = () => path.join(/* turbopackIgnore: true */ process.cwd(), "public", "logo-klein.png");
+export const LOGO_CID = "logo@quartier-nagold";
+
+export const fromAddress = () => (process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER || "") as string;
+
+let transport: Transporter | null = null;
+
+export async function sendMail(msg: MailMessage): Promise<void> {
   if (!mailConfigured()) throw new Error("SMTP ist nicht eingerichtet (SMTP_HOST fehlt).");
   // ssl = implicit TLS (465), tls = STARTTLS (587), none = plain (local test mail catchers only).
   const encryption = process.env.SMTP_ENCRYPTION || "ssl";
-  const transporter = nodemailer.createTransport({
+  transport ??= nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 465),
     secure: encryption === "ssl",
@@ -24,15 +47,39 @@ export async function sendMail(msg: { to: string; subject: string; text: string;
     auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD } : undefined,
     connectionTimeout: 12_000,
     greetingTimeout: 12_000,
-    socketTimeout: 12_000,
+    socketTimeout: 20_000,
   });
-  await transporter.sendMail({
-    from: { name: process.env.SMTP_FROM_NAME || "Quartier Nagold", address: (process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER) as string },
-    ...msg,
+  const { logo, attachments = [], ...rest } = msg;
+  await transport.sendMail({
+    from: { name: process.env.SMTP_FROM_NAME || "Quartier Nagold", address: fromAddress() },
+    ...rest,
+    attachments: [
+      ...attachments,
+      ...(logo ? [{ filename: "logo.png", path: LOGO_PATH(), cid: LOGO_CID, contentDisposition: "inline" as const }] : []),
+    ],
   });
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+/**
+ * Branded HTML frame for emails to guests: logo, the text as paragraphs, an
+ * optional footer (e.g. unsubscribe link). `body` is plain text and gets escaped.
+ */
+export function guestMailHtml(body: string, footerHtml = "") {
+  const paragraphs = body
+    .trim()
+    .split(/\n{2,}/)
+    .map((p) => `<p style="margin:0 0 14px">${esc(p).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+  return `<!doctype html><html lang="de"><body style="margin:0;background:#f5f6f8;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#101828">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border:1px solid #e4e7ec;border-radius:12px">
+<tr><td align="center" style="padding:28px 28px 8px"><img src="cid:${LOGO_CID}" width="120" alt="Quartier Nagold" style="display:block;width:120px;height:auto;border:0"></td></tr>
+<tr><td style="padding:12px 32px 20px;font-size:15px;line-height:1.6">${paragraphs}</td></tr>
+${footerHtml ? `<tr><td style="padding:16px 32px 24px;border-top:1px solid #e4e7ec;font-size:12px;line-height:1.5;color:#667085">${footerHtml}</td></tr>` : ""}
+</table></td></tr></table></body></html>`;
+}
+
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 
 export function resetEmail(name: string, link: string) {
   const hello = name ? `Hallo ${name},` : "Hallo,";

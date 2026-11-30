@@ -5,6 +5,8 @@ import { formatDate, formatDateTime, nightsBetween, nightsLabel } from "@/lib/da
 import { calculateQuote, formatMoney } from "@/lib/pricing";
 import { getBooking, guestName, listApartments, listEvents, listRates, listSeasons } from "@/lib/repo";
 import { availabilityFor } from "@/lib/view";
+import { invoicesForBooking } from "@/lib/invoices";
+import { INVOICE_STATUS_LABEL } from "@/lib/types";
 import { addNote, removeBooking } from "@/app/actions";
 import { ApartmentDot, PageHead, PaymentBadge, StatusBadge } from "@/components/ui";
 import { StatusActions } from "@/components/StatusActions";
@@ -24,6 +26,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   const quote = calculateQuote({ ...b, rates: listRates(), seasons: listSeasons() });
   const events = listEvents(b.id);
   const outstanding = Math.max(0, b.totalCents - b.paidCents);
+  const invoices = invoicesForBooking(b.id);
 
   return (
     <>
@@ -39,6 +42,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         actions={
           <>
             <Link href={`/kalender?m=${b.arrival.slice(0, 7)}`} className="btn">Im Kalender</Link>
+            <Link href={`/buchungen/${b.id}/rechnung`} className="btn">Rechnung erstellen</Link>
             <Link href={`/buchungen/${b.id}/bearbeiten`} className="btn btn-primary">Bearbeiten</Link>
           </>
         }
@@ -81,6 +85,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
                 <dd>{b.email ? <a href={`mailto:${b.email}?subject=${encodeURIComponent(`Ihre Anfrage ${b.ref} – Quartier Nagold`)}`}>{b.email}</a> : "–"}</dd>
                 <dt>Telefon</dt>
                 <dd>{b.phone ? <a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a> : "–"}</dd>
+                {b.billingAddress && (<><dt>Rechnungsadresse</dt><dd style={{ whiteSpace: "pre-line" }}>{b.billingAddress}</dd></>)}
               </dl>
               {b.message && (
                 <div>
@@ -149,6 +154,28 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
                 <dt>Kaution</dt>
                 <dd className="num">{formatMoney(b.depositCents)}</dd>
               </dl>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head"><h2>Rechnungen</h2></div>
+            {invoices.length > 0 && (
+              <div className="list">
+                {invoices.map((i) => (
+                  <Link key={i.id} href={`/rechnungen/${i.id}`} className="list-item">
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 600 }}>{i.number}</div>
+                      <div className="muted small">{formatDate(i.issueDate)}{i.sentAt ? " · gesendet" : " · noch nicht gesendet"}</div>
+                    </div>
+                    <span className={`badge ${i.status === "paid" ? "badge-paid" : i.status === "cancelled" ? "badge-cancelled" : "badge-open"}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
+                    <span className="num">{formatMoney(i.totalCents)}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+            <div className="card-body">
+              {invoices.length === 0 && <p className="muted small" style={{ marginBottom: 10 }}>Noch keine Rechnung. Positionen und Empfänger werden aus der Buchung übernommen.</p>}
+              <Link href={`/buchungen/${b.id}/rechnung`} className="btn btn-sm btn-primary">{invoices.some((i) => i.status !== "cancelled") ? "Weitere Rechnung erstellen" : "Rechnung erstellen"}</Link>
             </div>
           </section>
 

@@ -18,7 +18,7 @@ export type Apartment = {
 
 export type Rate = {
   id: number;
-  apartmentId: number;
+  apartmentId: number | null; // null = standard price for all apartments
   label: string;
   minNights: number;
   priceCents: number;
@@ -83,6 +83,7 @@ export type Booking = {
   paymentStatus: PaymentStatus;
   paidCents: number;
   notes: string;
+  billingAddress: string;
   createdAt: string;
   updatedAt: string;
   extras: BookingExtra[];
@@ -112,3 +113,49 @@ export const RATE_UNIT_LABEL: Record<RateUnit, string> = { night: "pro Nacht", m
 
 /** Statuses that occupy the apartment in the calendar. */
 export const BLOCKING_STATUSES: BookingStatus[] = ["option", "confirmed"];
+
+// --- Invoices -------------------------------------------------------------------------
+export type InvoiceStatus = "issued" | "paid" | "cancelled";
+export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = { issued: "Offen", paid: "Bezahlt", cancelled: "Storniert" };
+
+/** One invoice line. Amounts are gross (incl. VAT), as the prices in the app. */
+export type InvoiceLine = { description: string; amountCents: number; vatRate: number };
+
+/** Sender data printed on every invoice (snapshot stored with each invoice). */
+export type Issuer = {
+  name: string;
+  owner: string;
+  address: string;
+  phone: string;
+  email: string;
+  website: string;
+  taxNumber: string;
+  vatId: string;
+  bank: string;
+  iban: string;
+  bic: string;
+  smallBusiness: boolean; // § 19 UStG: no VAT shown
+};
+
+export type Invoice = {
+  id: number;
+  number: string;
+  bookingId: number | null;
+  status: InvoiceStatus;
+  issueDate: string;
+  dueDate: string;
+  serviceStart: string;
+  serviceEnd: string;
+  recipient: string;
+  recipientEmail: string;
+  lines: InvoiceLine[];
+  totalCents: number;
+  paidBeforeCents: number;
+  note: string;
+  issuer: Issuer;
+  sentAt: string | null;
+  sentTo: string;
+  paidAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+};

@@ -3,62 +3,68 @@ import { addDays, formatDate } from "@/lib/dates";
 import { centsToInput, formatMoney } from "@/lib/pricing";
 import { listApartments, listExtras, listRates, listSeasons } from "@/lib/repo";
 import { EXTRA_UNIT_LABEL, type Apartment, type ExtraUnit, type Rate } from "@/lib/types";
-import { addSeasonAction, deleteExtraAction, deleteSeasonAction, saveApartmentAction, saveExtraAction } from "@/app/actions";
+import { addSeasonAction, deleteExtraAction, deleteSeasonAction, saveApartmentAction, saveExtraAction, saveRatesAction } from "@/app/actions";
 import { ActionForm, ConfirmButton } from "@/components/forms";
 import { ApartmentDot, PageHead } from "@/components/ui";
 
 export const metadata = { title: "Preise & Extras" };
 
-function ApartmentForm({ apartment, rates }: { apartment?: Apartment; rates: Rate[] }) {
+function RatesForm({ apartmentId, rates, emptyHint }: { apartmentId: number | null; rates: Rate[]; emptyHint?: string }) {
   const rows: (Rate | null)[] = [...rates, null, null];
+  return (
+    <ActionForm action={saveRatesAction}>
+      <input type="hidden" name="apartmentId" value={apartmentId ?? ""} />
+      <div className="table-wrap">
+        <table className="table">
+          <thead><tr><th>Bezeichnung</th><th>Ab Nächten</th><th>Preis (€)</th><th>Einheit</th><th>Pro Person?</th></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r?.id ?? `new${i}`}>
+                <td><input name="rateLabel" className="input input-sm" defaultValue={r?.label ?? ""} placeholder={r ? "" : "Neue Stufe"} aria-label="Bezeichnung" /></td>
+                <td style={{ width: 110 }}><input name="rateMin" type="number" min={1} className="input input-sm" defaultValue={r?.minNights ?? ""} aria-label="Ab Nächten" /></td>
+                <td style={{ width: 120 }}><input name="ratePrice" className="input input-sm" inputMode="decimal" defaultValue={centsToInput(r?.priceCents)} aria-label="Preis" /></td>
+                <td style={{ width: 130 }}>
+                  <select name="rateUnit" className="select input-sm" defaultValue={r?.unit ?? "night"} aria-label="Einheit">
+                    <option value="night">pro Nacht</option>
+                    <option value="month">pro Monat</option>
+                  </select>
+                </td>
+                <td style={{ width: 110 }}>
+                  <select name="ratePerPerson" className="select input-sm" defaultValue={r ? (r.perPerson ? "1" : "0") : "1"} aria-label="Pro Person">
+                    <option value="0">Nein</option>
+                    <option value="1">Ja</option>
+                  </select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">
+        Es gilt die Stufe mit der höchsten erreichten Nächtezahl. Monatspreise werden anteilig berechnet (Preis × Nächte / 30). Stufe entfernen: Preis leeren.
+        {emptyHint && <> {emptyHint}</>}
+      </p>
+      <div><button className="btn btn-primary btn-sm">Preise speichern</button></div>
+    </ActionForm>
+  );
+}
+
+function ApartmentForm({ apartment }: { apartment?: Apartment }) {
   return (
     <ActionForm action={saveApartmentAction}>
       {apartment && <input type="hidden" name="id" value={apartment.id} />}
       <div className="form-grid-4">
-        <div className="field" style={{ gridColumn: "span 2" }}><label>Name</label><input name="name" className="input" defaultValue={apartment?.name} required maxLength={80} /></div>
+        <div className="field" style={{ gridColumn: "span 2" }}><label>Name</label><input name="name" className="input" defaultValue={apartment?.name} required maxLength={80} placeholder="z. B. Quartier 11" /></div>
         <div className="field"><label>Max. Personen</label><input name="maxGuests" type="number" min={1} className="input" defaultValue={apartment?.maxGuests ?? 2} /></div>
-        <div className="field"><label>Mindestaufenthalt (Nächte)</label><input name="minNights" type="number" min={1} className="input" defaultValue={apartment?.minNights ?? 1} /></div>
+        <div className="field"><label>Mindestaufenthalt (Nächte)</label><input name="minNights" type="number" min={1} className="input" defaultValue={apartment?.minNights ?? 29} /></div>
+        <div className="field" style={{ gridColumn: "span 2" }}><label>Ausstattung / Notiz</label><input name="notes" className="input" defaultValue={apartment?.notes} placeholder="z. B. Doppelbett, Dachgeschoss" maxLength={120} /></div>
         <div className="field"><label>Farbe im Kalender</label><input name="color" type="color" className="input" defaultValue={apartment?.color ?? "#7c3aed"} style={{ padding: 3 }} /></div>
         <div className="field"><label>Reihenfolge</label><input name="sort" type="number" className="input" defaultValue={apartment?.sort ?? 0} /></div>
-        <div className="field" style={{ gridColumn: "span 2", alignSelf: "end" }}>
+        <div className="field" style={{ gridColumn: "1 / -1" }}>
           <label className="check"><input type="checkbox" name="active" defaultChecked={apartment?.active ?? true} /> Aktiv (buchbar, im Kalender sichtbar)</label>
         </div>
-        <div className="field" style={{ gridColumn: "1 / -1" }}><label>Interne Notiz</label><input name="notes" className="input" defaultValue={apartment?.notes} placeholder="z. B. Lage im Haus, Besonderheiten" /></div>
       </div>
-
-      <div>
-        <p className="label" style={{ marginBottom: 6 }}>Preisstaffel</p>
-        <div className="table-wrap">
-          <table className="table">
-            <thead><tr><th>Bezeichnung</th><th>Ab Nächten</th><th>Preis (€)</th><th>Einheit</th><th>Pro Person?</th></tr></thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={r?.id ?? `new${i}`}>
-                  <td><input name="rateLabel" className="input input-sm" defaultValue={r?.label ?? ""} placeholder={r ? "" : "Neue Stufe"} /></td>
-                  <td style={{ width: 110 }}><input name="rateMin" type="number" min={1} className="input input-sm" defaultValue={r?.minNights ?? ""} /></td>
-                  <td style={{ width: 120 }}><input name="ratePrice" className="input input-sm" inputMode="decimal" defaultValue={centsToInput(r?.priceCents)} /></td>
-                  <td style={{ width: 130 }}>
-                    <select name="rateUnit" className="select input-sm" defaultValue={r?.unit ?? "night"}>
-                      <option value="night">pro Nacht</option>
-                      <option value="month">pro Monat</option>
-                    </select>
-                  </td>
-                  <td style={{ width: 110 }}>
-                    <select name="ratePerPerson" className="select input-sm" defaultValue={r ? (r.perPerson ? "1" : "0") : "0"}>
-                      <option value="0">Nein</option>
-                      <option value="1">Ja</option>
-                    </select>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="muted small" style={{ marginTop: 6 }}>
-          Es gilt die Stufe mit der höchsten erreichten Nächtezahl. Monatspreise werden anteilig berechnet (Preis × Nächte / 30). Stufe entfernen: Preis leeren.
-        </p>
-      </div>
-      <div><button className="btn btn-primary">{apartment ? "Speichern" : "Quartier anlegen"}</button></div>
+      <div><button className="btn btn-primary btn-sm">{apartment ? "Speichern" : "Quartier anlegen"}</button></div>
     </ActionForm>
   );
 }
@@ -69,23 +75,51 @@ export default async function PricesPage() {
   const rates = listRates();
   const seasons = listSeasons();
   const extras = listExtras();
+  const standard = rates.filter((r) => r.apartmentId == null);
   const aptName = (id: number | null) => (id == null ? "Alle Quartiere" : apartments.find((a) => a.id === id)?.name ?? "–");
 
   return (
     <>
-      <PageHead title="Preise & Extras" subtitle="Quartiere, Preisstaffeln, Saisonpreise und Zusatzleistungen. Änderungen gelten für neue Berechnungen – bestehende Buchungen behalten ihren Betrag, bis sie neu gespeichert werden." />
+      <PageHead title="Preise & Extras" subtitle="Quartier 1–10, Preisstaffeln, Saisonpreise und Zusatzleistungen. Änderungen gelten für neue Berechnungen – bestehende Buchungen behalten ihren Betrag, bis sie neu gespeichert werden." />
 
       <div className="stack">
-        {apartments.map((a) => (
-          <section key={a.id} className="card">
-            <div className="card-head"><ApartmentDot color={a.color} /><h2>{a.name}</h2>{!a.active && <span className="badge">inaktiv</span>}</div>
-            <div className="card-body"><ApartmentForm apartment={a} rates={rates.filter((r) => r.apartmentId === a.id)} /></div>
-          </section>
-        ))}
+        <section className="card">
+          <div className="card-head"><h2>Standardpreise</h2><span className="muted small">gelten für alle Quartiere ohne eigene Preise</span></div>
+          <div className="card-body"><RatesForm apartmentId={null} rates={standard} /></div>
+        </section>
+
+        <section className="card">
+          <div className="card-head"><h2>Quartiere</h2><span className="muted small">{apartments.filter((a) => a.active).length} aktiv</span></div>
+          <div className="list">
+            {apartments.map((a) => {
+              const own = rates.filter((r) => r.apartmentId === a.id);
+              return (
+                <details key={a.id} className="list-item" style={{ display: "block" }}>
+                  <summary className="row" style={{ cursor: "pointer", listStyle: "none" }}>
+                    <ApartmentDot color={a.color} />
+                    <b>{a.name}</b>
+                    {a.notes && <span className="muted">{a.notes}</span>}
+                    <span className="spacer" />
+                    {own.length > 0 ? <span className="badge badge-option">eigene Preise</span> : <span className="muted small">Standardpreise</span>}
+                    {!a.active && <span className="badge">inaktiv</span>}
+                    <span className="muted small">bis {a.maxGuests} Pers. · ab {a.minNights} N.</span>
+                  </summary>
+                  <div className="stack" style={{ marginTop: 14 }}>
+                    <ApartmentForm apartment={a} />
+                    <div>
+                      <p className="label" style={{ marginBottom: 6 }}>Eigene Preise für {a.name}</p>
+                      <RatesForm apartmentId={a.id} rates={own} emptyHint="Alle Preise leer = es gelten die Standardpreise." />
+                    </div>
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        </section>
 
         <details className="card">
           <summary className="card-head" style={{ cursor: "pointer" }}><h2>+ Weiteres Quartier anlegen</h2></summary>
-          <div className="card-body"><ApartmentForm rates={[]} /></div>
+          <div className="card-body"><ApartmentForm /></div>
         </details>
 
         <section className="card">

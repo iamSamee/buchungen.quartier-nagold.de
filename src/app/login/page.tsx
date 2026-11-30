@@ -11,7 +11,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <main className="login">
       <div className="card login-card">
-        <p className="eyebrow">Quartier Nagold</p>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.png" alt="Quartier Nagold" width={180} height={140} className="login-logo" />
         <h1>Buchungsverwaltung</h1>
         <p className="muted">Bitte mit E-Mail und Passwort anmelden.</p>
         {neu && <p className="alert alert-success" style={{ marginTop: 16 }}>Neues Passwort gespeichert. Sie können sich jetzt anmelden.</p>}

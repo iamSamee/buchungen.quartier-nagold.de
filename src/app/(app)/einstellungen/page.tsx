@@ -3,7 +3,8 @@ import { listUsers, MIN_PASSWORD, requireAuth } from "@/lib/auth";
 import { Icon } from "@/components/Icons";
 import { centsToInput } from "@/lib/pricing";
 import { getSetting } from "@/lib/repo";
-import { changePasswordAction, logout, saveSettingsAction } from "@/app/actions";
+import { changePasswordAction, logout, saveInvoiceSettingsAction, saveSettingsAction } from "@/app/actions";
+import { getInvoiceSettings, getIssuer, missingIssuerFields } from "@/lib/invoices";
 import { ActionForm } from "@/components/forms";
 import { PageHead } from "@/components/ui";
 
@@ -13,6 +14,9 @@ export default async function SettingsPage() {
   const user = await requireAuth();
   const users = listUsers();
   const intakeOn = (process.env.INTAKE_API_KEY ?? "").length >= 16;
+  const issuer = getIssuer();
+  const inv = getInvoiceSettings();
+  const missing = missingIssuerFields(issuer);
   return (
     <>
       <PageHead title="Einstellungen" />
@@ -22,6 +26,8 @@ export default async function SettingsPage() {
           <div className="list">
             <Link href="/verfuegbarkeit" className="list-item"><Icon name="lock" /> <span style={{ flex: 1 }}>Verfügbarkeit & Sperrzeiten</span><Icon name="right" /></Link>
             <Link href="/preise" className="list-item"><Icon name="tag" /> <span style={{ flex: 1 }}>Preise, Quartiere & Zusatzleistungen</span><Icon name="right" /></Link>
+            <Link href="/rechnungen" className="list-item"><Icon name="file" /> <span style={{ flex: 1 }}>Rechnungen</span><Icon name="right" /></Link>
+            <Link href="/werbung" className="list-item"><Icon name="send" /> <span style={{ flex: 1 }}>Werbemails an ehemalige Gäste</span><Icon name="right" /></Link>
           </div>
         </section>
 
@@ -34,6 +40,46 @@ export default async function SettingsPage() {
                 <input id="s-deposit" name="defaultDeposit" className="input" inputMode="decimal" defaultValue={centsToInput(Number(getSetting("default_deposit_cents", "0")))} />
               </div>
               <div><button className="btn btn-primary">Speichern</button></div>
+            </ActionForm>
+          </div>
+        </section>
+
+        <section className="card" id="rechnungsdaten" style={{ gridColumn: "1 / -1" }}>
+          <div className="card-head"><h2>Rechnungsdaten</h2><span className="muted small">erscheinen auf jeder neuen Rechnung</span></div>
+          <div className="card-body">
+            <ActionForm action={saveInvoiceSettingsAction}>
+              {missing.length > 0 && <p className="alert alert-warning small">Für gültige Rechnungen fehlen noch: {missing.join(", ")}.</p>}
+              <div className="form-grid-4">
+                <div className="field" style={{ gridColumn: "span 2" }}><label htmlFor="r-name">Name / Firma</label><input id="r-name" name="name" className="input" defaultValue={issuer.name} required /></div>
+                <div className="field" style={{ gridColumn: "span 2" }}><label htmlFor="r-owner">Inhaber/in (optional)</label><input id="r-owner" name="owner" className="input" defaultValue={issuer.owner} placeholder="Vorname Nachname" /></div>
+                <div className="field" style={{ gridColumn: "span 2", gridRow: "span 2" }}><label htmlFor="r-address">Anschrift</label><textarea id="r-address" name="address" className="textarea" rows={4} defaultValue={issuer.address} /></div>
+                <div className="field"><label htmlFor="r-phone">Telefon</label><input id="r-phone" name="phone" className="input" defaultValue={issuer.phone} /></div>
+                <div className="field"><label htmlFor="r-email">E-Mail</label><input id="r-email" name="email" type="email" className="input" defaultValue={issuer.email} /></div>
+                <div className="field" style={{ gridColumn: "span 2" }}><label htmlFor="r-web">Website</label><input id="r-web" name="website" className="input" defaultValue={issuer.website} /></div>
+                <div className="field"><label htmlFor="r-tax">Steuernummer</label><input id="r-tax" name="taxNumber" className="input" defaultValue={issuer.taxNumber} /></div>
+                <div className="field"><label htmlFor="r-vatid">USt-IdNr. (falls vorhanden)</label><input id="r-vatid" name="vatId" className="input" defaultValue={issuer.vatId} placeholder="DE…" /></div>
+                <div className="field"><label htmlFor="r-bank">Bank</label><input id="r-bank" name="bank" className="input" defaultValue={issuer.bank} /></div>
+                <div className="field"><label htmlFor="r-bic">BIC</label><input id="r-bic" name="bic" className="input" defaultValue={issuer.bic} /></div>
+                <div className="field" style={{ gridColumn: "span 2" }}><label htmlFor="r-iban">IBAN</label><input id="r-iban" name="iban" className="input" defaultValue={issuer.iban} placeholder="DE00 0000 0000 0000 0000 00" /></div>
+                <div className="field" style={{ gridColumn: "1 / -1" }}>
+                  <label className="check"><input type="checkbox" name="smallBusiness" defaultChecked={issuer.smallBusiness} /> Kleinunternehmer nach § 19 UStG (keine Umsatzsteuer auf der Rechnung)</label>
+                </div>
+                <div className="field"><label htmlFor="r-vat-a">USt Übernachtung</label>
+                  <select id="r-vat-a" name="vatAccommodation" className="select" defaultValue={inv.vatAccommodation}>
+                    <option value={7}>7 %</option><option value={19}>19 %</option><option value={0}>0 % / befreit</option>
+                  </select>
+                </div>
+                <div className="field"><label htmlFor="r-vat-e">USt Zusatzleistungen</label>
+                  <select id="r-vat-e" name="vatExtras" className="select" defaultValue={inv.vatExtras}>
+                    <option value={19}>19 %</option><option value={7}>7 %</option><option value={0}>0 % / befreit</option>
+                  </select>
+                </div>
+                <div className="field"><label htmlFor="r-due">Zahlungsziel (Tage)</label><input id="r-due" name="dueDays" type="number" min={0} max={90} className="input" defaultValue={inv.dueDays} /></div>
+                <div className="field"><label htmlFor="r-prefix">Nummern-Präfix</label><input id="r-prefix" name="prefix" className="input" defaultValue={inv.prefix} maxLength={12} /><span className="muted small">z. B. {inv.prefix}{new Date().getFullYear()}-0001</span></div>
+                <div className="field" style={{ gridColumn: "1 / -1" }}><label htmlFor="r-note">Standard-Hinweis auf der Rechnung</label><textarea id="r-note" name="note" className="textarea" rows={2} defaultValue={inv.note} /></div>
+              </div>
+              <p className="muted small">Die USt-Sätze sind Vorschläge und lassen sich je Position ändern (z. B. Aufenthalte über 6 Monate oft umsatzsteuerfrei). Bitte einmal mit dem Steuerberater abstimmen.</p>
+              <div><button className="btn btn-primary">Rechnungsdaten speichern</button></div>
             </ActionForm>
           </div>
         </section>

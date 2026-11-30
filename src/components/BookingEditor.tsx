@@ -31,6 +31,7 @@ export type EditorBooking = {
   paymentStatus: PaymentStatus;
   paidCents: number;
   notes: string;
+  billingAddress: string;
   extras: BookingExtra[];
 };
 
@@ -58,6 +59,7 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
     nights > 0 ? occupied.filter((o) => o.apartmentId === apartmentId && o.bookingId !== (b.id ?? -1) && overlaps(b.arrival, b.departure, o.start, o.end)) : [];
   const conflicts = b.apartmentId ? conflictsFor(b.apartmentId) : [];
   const blocking = BLOCKING_STATUSES.includes(b.status);
+  const freeCount = nights > 0 ? apartments.filter((a) => a.active && conflictsFor(a.id).length === 0).length : 0;
 
   const addCatalogExtra = (e: Extra) =>
     setExtras((list) => {
@@ -122,28 +124,34 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
               </select>
             </div>
             <div className="field full">
-              <span className="label">Quartier</span>
-              <div className="avail-list">
-                <label className="avail-item" style={{ cursor: "pointer" }}>
-                  <input type="radio" name="apartmentId" value="" checked={b.apartmentId == null} onChange={() => set("apartmentId", null)} />
-                  <div className="grow">Noch nicht zugeteilt <span className="muted small">(nur bei Anfragen)</span></div>
-                </label>
+              <label htmlFor="f-apartmentId">Quartier</label>
+              <select
+                id="f-apartmentId"
+                name="apartmentId"
+                className={`select${fe.apartmentId ? " error" : ""}`}
+                value={b.apartmentId ?? ""}
+                onChange={(e) => set("apartmentId", e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">Noch nicht zugeteilt (nur bei Anfragen)</option>
                 {apartments.map((a) => {
-                  const c = conflictsFor(a.id);
+                  const busy = conflictsFor(a.id).length > 0;
+                  const state = nights <= 0 ? "" : busy ? " – belegt" : " – frei";
                   return (
-                    <label key={a.id} className="avail-item" style={{ cursor: "pointer", opacity: a.active ? 1 : 0.6 }}>
-                      <input type="radio" name="apartmentId" value={a.id} checked={b.apartmentId === a.id} onChange={() => set("apartmentId", a.id)} />
-                      <span className="dot" style={{ background: a.color }} />
-                      <div className="grow">
-                        <div style={{ fontWeight: 600 }}>{a.name}{!a.active && " (inaktiv)"}</div>
-                        <div className="small" style={{ color: nights <= 0 ? "var(--muted)" : c.length ? "var(--danger)" : "var(--success)" }}>
-                          {nights <= 0 ? `bis ${a.maxGuests} Pers.` : c.length ? `Belegt: ${c.map((x) => `${x.label} (${formatDate(x.start)}–${formatDate(x.end)})`).join(", ")}` : `Frei · bis ${a.maxGuests} Pers.`}
-                        </div>
-                      </div>
-                    </label>
+                    <option key={a.id} value={a.id}>
+                      {a.name}{a.notes ? ` (${a.notes})` : ""}{state}{!a.active ? " · inaktiv" : ""}
+                    </option>
                   );
                 })}
-              </div>
+              </select>
+              {nights > 0 && (
+                <span className="small" style={{ color: apt ? (conflicts.length ? "var(--danger)" : "var(--success)") : "var(--muted)" }}>
+                  {apt
+                    ? conflicts.length
+                      ? `Belegt: ${conflicts.map((x) => `${x.label} (${formatDate(x.start)}–${formatDate(x.end)})`).join(", ")}`
+                      : `${apt.name} ist frei · bis ${apt.maxGuests} Pers.`
+                    : `${freeCount} von ${apartments.filter((a) => a.active).length} Quartieren frei im Zeitraum`}
+                </span>
+              )}
               {err("apartmentId")}
             </div>
             {nights > 0 && (
@@ -186,6 +194,11 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
               <datalist id="sources">
                 <option value="Telefon" /><option value="E-Mail" /><option value="Website" /><option value="WhatsApp" /><option value="Stammkunde" />
               </datalist>
+            </div>
+            <div className="field full">
+              <label htmlFor="f-billingAddress">Rechnungsadresse</label>
+              <textarea id="f-billingAddress" name="billingAddress" className="textarea" rows={3} value={b.billingAddress} onChange={(e) => set("billingAddress", e.target.value)} placeholder={"Straße Hausnummer\nPLZ Ort"} />
+              <span className="muted small">Name und Firma kommen automatisch dazu. Wird für Rechnungen verwendet.</span>
             </div>
             <div className="field full">
               <label htmlFor="f-notes">Interne Notizen</label>

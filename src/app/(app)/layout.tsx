@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { requireAuth } from "@/lib/auth";
 import { countRequests } from "@/lib/repo";
@@ -10,10 +11,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">
-          <strong>Quartier Nagold</strong>
+        <Link href="/" className="brand" aria-label="Quartier Nagold – zur Übersicht">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="Quartier Nagold" width={160} height={125} />
           <span>Buchungsverwaltung</span>
-        </div>
+        </Link>
         <Nav requests={requests} variant="sidebar" />
         <div className="sidebar-foot">
           <div className="small" style={{ color: "#94a3b8", overflow: "hidden", textOverflow: "ellipsis" }} title={user.email}>{user.name || user.email}</div>
@@ -22,7 +24,14 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           </form>
         </div>
       </aside>
-      <main className="main">{children}</main>
+      <main className="main">
+        <Link href="/" className="mobile-brand" aria-label="Quartier Nagold – zur Übersicht">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="Quartier Nagold" width={64} height={50} />
+          <span>Buchungsverwaltung</span>
+        </Link>
+        {children}
+      </main>
       <Nav requests={requests} variant="mobile" />
     </div>
   );

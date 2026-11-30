@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS apartments (
 );
 CREATE TABLE IF NOT EXISTS rates (
   id INTEGER PRIMARY KEY,
-  apartment_id INTEGER NOT NULL REFERENCES apartments(id) ON DELETE CASCADE,
+  apartment_id INTEGER REFERENCES apartments(id) ON DELETE CASCADE, -- NULL = Standardpreis für alle Quartiere
   label TEXT NOT NULL DEFAULT '',
   min_nights INTEGER NOT NULL DEFAULT 1,
   price_cents INTEGER NOT NULL,
@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   payment_status TEXT NOT NULL DEFAULT 'open' CHECK (payment_status IN ('open','partial','paid')),
   paid_cents INTEGER NOT NULL DEFAULT 0,
   notes TEXT NOT NULL DEFAULT '',
+  billing_address TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -118,26 +119,76 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invoices (
+  id INTEGER PRIMARY KEY,
+  number TEXT NOT NULL UNIQUE,
+  booking_id INTEGER REFERENCES bookings(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'issued' CHECK (status IN ('issued','paid','cancelled')),
+  issue_date TEXT NOT NULL,
+  due_date TEXT NOT NULL,
+  service_start TEXT NOT NULL DEFAULT '',
+  service_end TEXT NOT NULL DEFAULT '',
+  recipient TEXT NOT NULL,
+  recipient_email TEXT NOT NULL DEFAULT '',
+  lines_json TEXT NOT NULL,
+  total_cents INTEGER NOT NULL,
+  paid_before_cents INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  issuer_json TEXT NOT NULL, -- snapshot of the sender data, so old invoices never change
+  sent_at TEXT,
+  sent_to TEXT NOT NULL DEFAULT '',
+  paid_at TEXT,
+  cancelled_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS invoices_booking ON invoices(booking_id);
+CREATE TABLE IF NOT EXISTS email_optouts (
+  email TEXT PRIMARY KEY COLLATE NOCASE,
+  at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS campaigns (
+  id INTEGER PRIMARY KEY,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'sending' CHECK (status IN ('sending','done','stopped')),
+  created_at TEXT NOT NULL,
+  created_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS campaign_recipients (
+  id INTEGER PRIMARY KEY,
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  first_name TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed','skipped')),
+  error TEXT NOT NULL DEFAULT '',
+  sent_at TEXT
+);
+CREATE INDEX IF NOT EXISTS campaign_recipients_status ON campaign_recipients(campaign_id, status);
 `;
 
+/** 10 well distinguishable calendar colours for Quartier 1-10. */
+export const UNIT_COLORS = ["#2563eb", "#0d9488", "#7c3aed", "#db2777", "#ea580c", "#16a34a", "#0891b2", "#ca8a04", "#4f46e5", "#dc2626"];
+export const UNIT_COUNT = 10;
+const DEFAULT_RATES: [string, number, number, "night" | "month"][] = [
+  ["Unter 3 Monaten", 1, 6200, "night"],
+  ["Ab 3 Monaten", 90, 140000, "month"],
+  ["Ab 6 Monaten", 180, 129000, "month"],
+  ["Ab 9 Monaten", 270, 118000, "month"],
+];
+const SCHEMA_VERSION = 1;
+
 /**
- * Starting data taken from the website (two apartments, prices and extras as
- * listed there). Everything can be changed in the app afterwards.
+ * Starting data: the 10 units from the website, prices and extras as listed there.
+ * Everything can be changed in the app afterwards.
  */
 function seed(db: DatabaseSync) {
+  // Quartier 1-10 share the standard prices (apartment_id NULL); each can get its own later.
   const apt = db.prepare("INSERT INTO apartments (name, color, max_guests, min_nights, sort) VALUES (?, ?, ?, ?, ?)");
-  const rate = db.prepare("INSERT INTO rates (apartment_id, label, min_nights, price_cents, unit, per_person) VALUES (?, ?, ?, ?, ?, ?)");
-  const apartments: [string, string][] = [
-    ["Quartier", "#2563eb"],
-    ["Quartier mit Doppelbett", "#0d9488"],
-  ];
-  apartments.forEach(([name, color], i) => {
-    const id = Number(apt.run(name, color, 2, 29, i).lastInsertRowid);
-    rate.run(id, "Unter 3 Monaten", 1, 6200, "night", 1);
-    rate.run(id, "Ab 3 Monaten", 90, 140000, "month", 1);
-    rate.run(id, "Ab 6 Monaten", 180, 129000, "month", 1);
-    rate.run(id, "Ab 9 Monaten", 270, 118000, "month", 1);
-  });
+  for (let i = 0; i < UNIT_COUNT; i++) apt.run(`Quartier ${i + 1}`, UNIT_COLORS[i], 2, 29, i + 1);
+  const rate = db.prepare("INSERT INTO rates (apartment_id, label, min_nights, price_cents, unit, per_person) VALUES (NULL, ?, ?, ?, ?, 1)");
+  for (const [label, min, cents, unit] of DEFAULT_RATES) rate.run(label, min, cents, unit);
 
   const extra = db.prepare("INSERT INTO extras (name, price_cents, unit, sort) VALUES (?, ?, ?, ?)");
   (
@@ -162,9 +213,79 @@ export function db(): DatabaseSync {
   d.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   d.exec(SCHEMA);
   const { n } = d.prepare("SELECT COUNT(*) AS n FROM apartments").get() as { n: number };
+  const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (n === 0) transaction(d, () => seed(d));
+  else if (version < 1) transaction(d, () => migrateToUnits(d));
+  d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   instance = d;
   return d;
+}
+
+/**
+ * v1: from two apartment types to the individual units Quartier 1-10.
+ * - bookings get a billing address column
+ * - rates.apartment_id may be NULL (= standard price for all units)
+ * - the old per-type prices become the standard prices; identical copies are removed
+ * - the two seeded types are renamed to Quartier 1 / 2, missing units up to 10 are added
+ */
+function migrateToUnits(d: DatabaseSync) {
+  const cols = (table: string) => (d.prepare(`PRAGMA table_info(${table})`).all() as { name: string; notnull: number }[]);
+  if (!cols("bookings").some((c) => c.name === "billing_address")) {
+    d.exec("ALTER TABLE bookings ADD COLUMN billing_address TEXT NOT NULL DEFAULT ''");
+  }
+  if (cols("rates").find((c) => c.name === "apartment_id")?.notnull) {
+    d.exec(`
+      CREATE TABLE rates_new (
+        id INTEGER PRIMARY KEY,
+        apartment_id INTEGER REFERENCES apartments(id) ON DELETE CASCADE,
+        label TEXT NOT NULL DEFAULT '',
+        min_nights INTEGER NOT NULL DEFAULT 1,
+        price_cents INTEGER NOT NULL,
+        unit TEXT NOT NULL CHECK (unit IN ('night','month')),
+        per_person INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO rates_new SELECT id, apartment_id, label, min_nights, price_cents, unit, per_person FROM rates;
+      DROP TABLE rates;
+      ALTER TABLE rates_new RENAME TO rates;
+    `);
+  }
+
+  type R = { apartment_id: number | null; label: string; min_nights: number; price_cents: number; unit: string; per_person: number };
+  const key = (rs: R[]) => rs.map((r) => [r.label, r.min_nights, r.price_cents, r.unit, r.per_person].join("|")).sort().join(";");
+  const apartments = d.prepare("SELECT id, name, notes, min_nights, max_guests FROM apartments ORDER BY sort, id").all() as
+    { id: number; name: string; notes: string; min_nights: number; max_guests: number }[];
+  const ratesOf = (id: number) => d.prepare("SELECT * FROM rates WHERE apartment_id = ?").all(id) as R[];
+
+  if (!d.prepare("SELECT 1 FROM rates WHERE apartment_id IS NULL").get()) {
+    const source = apartments.find((a) => ratesOf(a.id).length > 0);
+    const ins = d.prepare("INSERT INTO rates (apartment_id, label, min_nights, price_cents, unit, per_person) VALUES (NULL, ?, ?, ?, ?, ?)");
+    if (source) for (const r of ratesOf(source.id)) ins.run(r.label, r.min_nights, r.price_cents, r.unit, r.per_person);
+    else for (const [label, min, cents, unit] of DEFAULT_RATES) ins.run(label, min, cents, unit, 1);
+    const standard = key(d.prepare("SELECT * FROM rates WHERE apartment_id IS NULL").all() as R[]);
+    for (const a of apartments) if (key(ratesOf(a.id)) === standard) d.prepare("DELETE FROM rates WHERE apartment_id = ?").run(a.id);
+  }
+
+  const names = new Set(apartments.map((a) => a.name));
+  const rename = (from: string, to: string, note: string) => {
+    const a = apartments.find((x) => x.name === from);
+    if (!a || names.has(to)) return;
+    d.prepare("UPDATE apartments SET name = ?, notes = CASE WHEN notes = '' THEN ? ELSE notes END WHERE id = ?").run(to, note, a.id);
+    names.delete(from);
+    names.add(to);
+  };
+  rename("Quartier", "Quartier 1", "");
+  rename("Quartier mit Doppelbett", "Quartier 2", "Doppelbett");
+
+  const template = apartments[0];
+  const ins = d.prepare("INSERT INTO apartments (name, color, max_guests, min_nights, sort) VALUES (?, ?, ?, ?, ?)");
+  let count = apartments.length;
+  for (let i = 1; i <= UNIT_COUNT && count < UNIT_COUNT; i++) {
+    if (names.has(`Quartier ${i}`)) continue;
+    ins.run(`Quartier ${i}`, UNIT_COLORS[i - 1], template?.max_guests ?? 2, template?.min_nights ?? 29, i);
+    count++;
+  }
+  // Sort the units by their number.
+  for (let i = 1; i <= UNIT_COUNT; i++) d.prepare("UPDATE apartments SET sort = ? WHERE name = ?").run(i, `Quartier ${i}`);
 }
 
 export function transaction<T>(d: DatabaseSync, fn: () => T): T {
