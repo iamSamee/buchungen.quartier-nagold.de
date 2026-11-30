@@ -1,0 +1,250 @@
+/** Data access (server only). Maps DB rows (snake_case) to app types (camelCase). */
+import "server-only";
+import { randomBytes } from "node:crypto";
+import { db, transaction } from "./db";
+import { overlaps, todayIso } from "./dates";
+import { calculateQuote } from "./pricing";
+import type { Apartment, Block, Booking, BookingEvent, BookingExtra, BookingStatus, Extra, Rate, Season } from "./types";
+
+type Row = Record<string, unknown>;
+const all = (sql: string, ...p: (string | number | null)[]) => db().prepare(sql).all(...p) as Row[];
+const one = (sql: string, ...p: (string | number | null)[]) => db().prepare(sql).get(...p) as Row | undefined;
+const run = (sql: string, ...p: (string | number | null)[]) => db().prepare(sql).run(...p);
+
+const s = (v: unknown) => (v == null ? "" : String(v));
+const n = (v: unknown) => Number(v ?? 0);
+
+// --- Mapping ----------------------------------------------------------------------
+const toApartment = (r: Row): Apartment => ({
+  id: n(r.id), name: s(r.name), color: s(r.color), maxGuests: n(r.max_guests), minNights: n(r.min_nights),
+  active: !!r.active, sort: n(r.sort), notes: s(r.notes),
+});
+const toRate = (r: Row): Rate => ({
+  id: n(r.id), apartmentId: n(r.apartment_id), label: s(r.label), minNights: n(r.min_nights),
+  priceCents: n(r.price_cents), unit: s(r.unit) as Rate["unit"], perPerson: !!r.per_person,
+});
+const toSeason = (r: Row): Season => ({
+  id: n(r.id), apartmentId: r.apartment_id == null ? null : n(r.apartment_id), label: s(r.label),
+  start: s(r.start), end: s(r.end), priceCents: n(r.price_cents),
+});
+const toExtra = (r: Row): Extra => ({
+  id: n(r.id), name: s(r.name), description: s(r.description), priceCents: n(r.price_cents),
+  unit: s(r.unit) as Extra["unit"], active: !!r.active, sort: n(r.sort),
+});
+const toBlock = (r: Row): Block => ({ id: n(r.id), apartmentId: n(r.apartment_id), start: s(r.start), end: s(r.end), reason: s(r.reason) });
+const toBookingExtra = (r: Row): BookingExtra => ({
+  extraId: r.extra_id == null ? null : n(r.extra_id), name: s(r.name), unit: s(r.unit) as BookingExtra["unit"],
+  priceCents: n(r.price_cents), quantity: n(r.quantity),
+});
+
+export type BookingRow = Omit<Booking, "extras"> & { totalCents: number };
+const toBookingRow = (r: Row): BookingRow => ({
+  id: n(r.id), ref: s(r.ref), status: s(r.status) as BookingStatus, apartmentId: r.apartment_id == null ? null : n(r.apartment_id),
+  arrival: s(r.arrival), departure: s(r.departure), guests: n(r.guests), firstName: s(r.first_name), lastName: s(r.last_name),
+  company: s(r.company), email: s(r.email), phone: s(r.phone), message: s(r.message), source: s(r.source),
+  inquiryType: s(r.inquiry_type), priceOverrideCents: r.price_override_cents == null ? null : n(r.price_override_cents),
+  totalCents: n(r.total_cents), depositCents: n(r.deposit_cents), paymentStatus: s(r.payment_status) as Booking["paymentStatus"],
+  paidCents: n(r.paid_cents), notes: s(r.notes), createdAt: s(r.created_at), updatedAt: s(r.updated_at),
+});
+
+// --- Reading ----------------------------------------------------------------------
+export const listApartments = (activeOnly = false) =>
+  all(`SELECT * FROM apartments ${activeOnly ? "WHERE active = 1" : ""} ORDER BY sort, id`).map(toApartment);
+export const listRates = () => all("SELECT * FROM rates ORDER BY apartment_id, min_nights").map(toRate);
+export const listSeasons = () => all("SELECT * FROM seasons ORDER BY start").map(toSeason);
+export const listExtras = (activeOnly = false) =>
+  all(`SELECT * FROM extras ${activeOnly ? "WHERE active = 1" : ""} ORDER BY sort, id`).map(toExtra);
+
+export const listBlocks = (from?: string, to?: string) =>
+  (from && to ? all("SELECT * FROM blocks WHERE start < ? AND end > ? ORDER BY start", to, from) : all("SELECT * FROM blocks ORDER BY start")).map(toBlock);
+
+export function listBookingsInRange(from: string, to: string, statuses?: BookingStatus[]): BookingRow[] {
+  const rows = all("SELECT * FROM bookings WHERE arrival < ? AND departure > ? ORDER BY arrival", to, from).map(toBookingRow);
+  return statuses ? rows.filter((b) => statuses.includes(b.status)) : rows;
+}
+
+export type BookingFilter = "requests" | "upcoming" | "current" | "past" | "cancelled" | "all";
+
+export function listBookings(filter: BookingFilter, query = ""): BookingRow[] {
+  const today = todayIso();
+  const where: Record<BookingFilter, string> = {
+    requests: "status = 'request'",
+    upcoming: "status IN ('option','confirmed') AND arrival > ?",
+    current: "status IN ('option','confirmed') AND arrival <= ? AND departure > ?",
+    past: "status IN ('option','confirmed') AND departure <= ?",
+    cancelled: "status IN ('declined','cancelled')",
+    all: "1 = 1",
+  };
+  const params: (string | number)[] = filter === "upcoming" || filter === "past" ? [today] : filter === "current" ? [today, today] : [];
+  let sql = `SELECT * FROM bookings WHERE ${where[filter]}`;
+  const q = query.trim().toLowerCase();
+  if (q) {
+    sql += " AND (lower(first_name || ' ' || last_name) LIKE ? OR lower(company) LIKE ? OR lower(email) LIKE ? OR lower(ref) LIKE ? OR phone LIKE ?)";
+    const like = `%${q}%`;
+    params.push(like, like, like, like, like);
+  }
+  const order = filter === "past" || filter === "cancelled" || filter === "all" ? "arrival DESC" : filter === "requests" ? "created_at DESC" : "arrival ASC";
+  return all(`${sql} ORDER BY ${order} LIMIT 500`, ...params).map(toBookingRow);
+}
+
+export function getBooking(id: number): (Booking & { totalCents: number }) | null {
+  const r = one("SELECT * FROM bookings WHERE id = ?", id);
+  if (!r) return null;
+  const extras = all("SELECT * FROM booking_extras WHERE booking_id = ? ORDER BY id", id).map(toBookingExtra);
+  return { ...toBookingRow(r), extras };
+}
+
+export const listEvents = (bookingId: number): BookingEvent[] =>
+  all("SELECT * FROM booking_events WHERE booking_id = ? ORDER BY at DESC, id DESC", bookingId).map((r) => ({
+    id: n(r.id), bookingId: n(r.booking_id), at: s(r.at), text: s(r.text),
+  }));
+
+export const countRequests = () => n(one("SELECT COUNT(*) AS c FROM bookings WHERE status = 'request'")?.c);
+
+export function getSetting(key: string, fallback = ""): string {
+  return s(one("SELECT value FROM settings WHERE key = ?", key)?.value ?? fallback);
+}
+export const setSetting = (key: string, value: string) =>
+  run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+
+// --- Availability -----------------------------------------------------------------
+export type Conflict = { kind: "booking" | "block"; label: string; start: string; end: string; id: number };
+
+/** Confirmed/reserved bookings and blocks that overlap the range on this apartment. */
+export function findConflicts(apartmentId: number, arrival: string, departure: string, ignoreBookingId?: number): Conflict[] {
+  const bookings = all(
+    "SELECT * FROM bookings WHERE apartment_id = ? AND status IN ('option','confirmed') AND arrival < ? AND departure > ? AND id != ?",
+    apartmentId, departure, arrival, ignoreBookingId ?? -1,
+  ).map(toBookingRow);
+  const blocks = all("SELECT * FROM blocks WHERE apartment_id = ? AND start < ? AND end > ?", apartmentId, departure, arrival).map(toBlock);
+  return [
+    ...bookings.map((b) => ({ kind: "booking" as const, id: b.id, start: b.arrival, end: b.departure, label: `${b.ref} · ${guestName(b)}` })),
+    ...blocks.map((b) => ({ kind: "block" as const, id: b.id, start: b.start, end: b.end, label: b.reason || "Gesperrt" })),
+  ];
+}
+
+/** Which apartments are free for the given range. */
+export function availability(arrival: string, departure: string, ignoreBookingId?: number) {
+  return listApartments(true).map((a) => ({ apartment: a, conflicts: findConflicts(a.id, arrival, departure, ignoreBookingId) }));
+}
+
+export const guestName = (b: Pick<Booking, "firstName" | "lastName" | "company">) =>
+  `${b.firstName} ${b.lastName}`.trim() || b.company || "Ohne Namen";
+
+// --- Writing ----------------------------------------------------------------------
+export type BookingInput = Omit<Booking, "id" | "ref" | "createdAt" | "updatedAt">;
+
+function newRef(): string {
+  const year = todayIso().slice(2, 4);
+  for (;;) {
+    const ref = `QN${year}-${randomBytes(3).toString("hex").toUpperCase().slice(0, 5)}`;
+    if (!one("SELECT 1 FROM bookings WHERE ref = ?", ref)) return ref;
+  }
+}
+
+function computeTotal(input: BookingInput): number {
+  return calculateQuote({ ...input, rates: listRates(), seasons: listSeasons() }).totalCents;
+}
+
+export function addEvent(bookingId: number, text: string) {
+  run("INSERT INTO booking_events (booking_id, at, text) VALUES (?, ?, ?)", bookingId, new Date().toISOString(), text);
+}
+
+function writeExtras(bookingId: number, extras: BookingExtra[]) {
+  run("DELETE FROM booking_extras WHERE booking_id = ?", bookingId);
+  const ins = db().prepare("INSERT INTO booking_extras (booking_id, extra_id, name, unit, price_cents, quantity) VALUES (?, ?, ?, ?, ?, ?)");
+  for (const e of extras) ins.run(bookingId, e.extraId, e.name, e.unit, e.priceCents, e.quantity);
+}
+
+export function createBooking(input: BookingInput, eventText = "Buchung angelegt"): number {
+  const d = db();
+  return transaction(d, () => {
+    const now = new Date().toISOString();
+    const res = run(
+      `INSERT INTO bookings (ref, status, apartment_id, arrival, departure, guests, first_name, last_name, company, email, phone, message,
+        source, inquiry_type, price_override_cents, total_cents, deposit_cents, payment_status, paid_cents, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      newRef(), input.status, input.apartmentId, input.arrival, input.departure, input.guests, input.firstName, input.lastName,
+      input.company, input.email, input.phone, input.message, input.source, input.inquiryType, input.priceOverrideCents,
+      computeTotal(input), input.depositCents, input.paymentStatus, input.paidCents, input.notes, now, now,
+    );
+    const id = Number(res.lastInsertRowid);
+    writeExtras(id, input.extras);
+    addEvent(id, eventText);
+    return id;
+  });
+}
+
+export function updateBooking(id: number, input: BookingInput, eventText = "Buchung bearbeitet") {
+  const d = db();
+  transaction(d, () => {
+    run(
+      `UPDATE bookings SET status = ?, apartment_id = ?, arrival = ?, departure = ?, guests = ?, first_name = ?, last_name = ?, company = ?,
+        email = ?, phone = ?, message = ?, source = ?, inquiry_type = ?, price_override_cents = ?, total_cents = ?, deposit_cents = ?,
+        payment_status = ?, paid_cents = ?, notes = ?, updated_at = ? WHERE id = ?`,
+      input.status, input.apartmentId, input.arrival, input.departure, input.guests, input.firstName, input.lastName, input.company,
+      input.email, input.phone, input.message, input.source, input.inquiryType, input.priceOverrideCents, computeTotal(input),
+      input.depositCents, input.paymentStatus, input.paidCents, input.notes, new Date().toISOString(), id,
+    );
+    writeExtras(id, input.extras);
+    addEvent(id, eventText);
+  });
+}
+
+export function setBookingStatus(id: number, status: BookingStatus, apartmentId: number | null, eventText: string) {
+  transaction(db(), () => {
+    run("UPDATE bookings SET status = ?, apartment_id = ?, updated_at = ? WHERE id = ?", status, apartmentId, new Date().toISOString(), id);
+    addEvent(id, eventText);
+  });
+}
+
+export const deleteBooking = (id: number) => run("DELETE FROM bookings WHERE id = ?", id);
+
+// Apartments, rates, seasons, extras, blocks: small CRUD helpers.
+export function saveApartment(a: Omit<Apartment, "id"> & { id?: number }) {
+  if (a.id) {
+    run("UPDATE apartments SET name = ?, color = ?, max_guests = ?, min_nights = ?, active = ?, sort = ?, notes = ? WHERE id = ?",
+      a.name, a.color, a.maxGuests, a.minNights, a.active ? 1 : 0, a.sort, a.notes, a.id);
+    return a.id;
+  }
+  return Number(run("INSERT INTO apartments (name, color, max_guests, min_nights, active, sort, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    a.name, a.color, a.maxGuests, a.minNights, a.active ? 1 : 0, a.sort, a.notes).lastInsertRowid);
+}
+
+export function replaceRates(apartmentId: number, rates: Omit<Rate, "id" | "apartmentId">[]) {
+  transaction(db(), () => {
+    run("DELETE FROM rates WHERE apartment_id = ?", apartmentId);
+    const ins = db().prepare("INSERT INTO rates (apartment_id, label, min_nights, price_cents, unit, per_person) VALUES (?, ?, ?, ?, ?, ?)");
+    for (const r of rates) ins.run(apartmentId, r.label, r.minNights, r.priceCents, r.unit, r.perPerson ? 1 : 0);
+  });
+}
+
+export const addSeason = (x: Omit<Season, "id">) =>
+  run("INSERT INTO seasons (apartment_id, label, start, end, price_cents) VALUES (?, ?, ?, ?, ?)", x.apartmentId, x.label, x.start, x.end, x.priceCents);
+export const deleteSeason = (id: number) => run("DELETE FROM seasons WHERE id = ?", id);
+
+export function saveExtra(x: Omit<Extra, "id"> & { id?: number }) {
+  if (x.id) run("UPDATE extras SET name = ?, description = ?, price_cents = ?, unit = ?, active = ?, sort = ? WHERE id = ?",
+    x.name, x.description, x.priceCents, x.unit, x.active ? 1 : 0, x.sort, x.id);
+  else run("INSERT INTO extras (name, description, price_cents, unit, active, sort) VALUES (?, ?, ?, ?, ?, ?)",
+    x.name, x.description, x.priceCents, x.unit, x.active ? 1 : 0, x.sort);
+}
+export const deleteExtra = (id: number) => run("DELETE FROM extras WHERE id = ?", id);
+
+export const addBlock = (b: Omit<Block, "id">) =>
+  run("INSERT INTO blocks (apartment_id, start, end, reason) VALUES (?, ?, ?, ?)", b.apartmentId, b.start, b.end, b.reason);
+export const deleteBlock = (id: number) => run("DELETE FROM blocks WHERE id = ?", id);
+
+// --- Dashboard figures --------------------------------------------------------------
+export function occupancy(from: string, to: string): { apartmentId: number; nights: number }[] {
+  const bookings = listBookingsInRange(from, to, ["option", "confirmed"]);
+  return listApartments(true).map((a) => {
+    let nights = 0;
+    for (const b of bookings.filter((x) => x.apartmentId === a.id)) {
+      const start = b.arrival > from ? b.arrival : from;
+      const end = b.departure < to ? b.departure : to;
+      if (overlaps(start, end, from, to)) nights += Math.round((Date.parse(end) - Date.parse(start)) / 86_400_000);
+    }
+    return { apartmentId: a.id, nights };
+  });
+}

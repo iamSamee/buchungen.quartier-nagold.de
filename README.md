@@ -1,0 +1,95 @@
+# Quartier Nagold – Buchungsverwaltung
+
+Eigenständige Web-App, mit der der Vermieter seine Quartiere verwaltet:
+Anfragen, Buchungen, Kalender, Sperrzeiten, Preise und Zusatzleistungen.
+Unabhängig von der Website (`../quartier-nagold`): eigener Code, eigener
+Login, eigene Datenbank.
+
+## Start
+
+```bash
+npm install
+cp .env.example .env.local   # ADMIN_PASSWORD eintragen (mind. 10 Zeichen)
+npm run dev                  # http://localhost:3100
+npm run build && npm start   # Produktion, Port 3100
+```
+
+Benötigt **Node.js 22.13+** (nutzt das eingebaute `node:sqlite`, keine native Abhängigkeit).
+
+## Funktionen
+
+| Bereich | Was es tut |
+| --- | --- |
+| Übersicht | Offene Anfragen, Belegung heute, Auslastung und Umsatz des Monats, An-/Abreisen der nächsten 14 Tage |
+| Kalender | Monatsansicht je Quartier, Anfragen in eigener Zeile, Klick auf freien Tag legt Buchung an |
+| Anfragen | Posteingang mit Verfügbarkeit je Quartier: bestätigen, reservieren oder ablehnen |
+| Buchungen | Kommend / aktuell / vergangen / storniert, Suche, Detailseite mit Verlauf und Notizen |
+| Verfügbarkeit | Zeiträume sperren (Renovierung, Eigennutzung, Buchungen über andere Portale) |
+| Preise & Extras | Quartiere, Preisstaffeln nach Aufenthaltsdauer (Nacht/Monat, pro Person oder pauschal), Saisonpreise, Zusatzleistungen |
+
+Status: **Anfrage** → **Reserviert** (blockiert den Zeitraum) → **Bestätigt**;
+außerdem **Abgelehnt** und **Storniert**. Reserviert und Bestätigt verhindern
+Doppelbuchungen – im Browser als Warnung, auf dem Server als harte Prüfung.
+Der Abreisetag ist für die nächste Anreise frei.
+
+## Preise
+
+Pro Quartier gilt die Preisstufe mit der höchsten erreichten Nächtezahl.
+Monatspreise werden anteilig berechnet (Preis × Nächte / 30). Saisonpreise
+ersetzen den Nachtpreis für die Nächte im Zeitraum. Der Übernachtungspreis kann
+je Buchung manuell überschrieben werden. Der Gesamtbetrag wird beim Speichern
+festgeschrieben – spätere Preisänderungen ändern alte Buchungen nicht.
+
+Startwerte stammen von der Website (62 €/Nacht, 1.400 / 1.290 / 1.180 €/Monat
+ab 3 / 6 / 9 Monaten, **pro Person**, Mindestaufenthalt 29 Nächte) und sollten
+mit dem Kunden geprüft werden.
+
+## Daten
+
+SQLite-Datei `data/buchungen.db` (oder `$DATA_DIR/buchungen.db`). Wird beim
+ersten Start angelegt. Enthält personenbezogene Daten – nicht committen (steht
+in `.gitignore`).
+
+**Backup** (auch im laufenden Betrieb sicher):
+
+```bash
+sqlite3 data/buchungen.db ".backup 'backup-$(date +%F).db'"
+```
+
+## Anfragen von der Website
+
+Die App nimmt Anfragen unter `POST /api/anfragen` entgegen, sobald
+`INTAKE_API_KEY` gesetzt ist. Die Feldnamen entsprechen dem, was das
+Website-Formular heute schon an seine eigene `/api/anfrage` schickt:
+
+```bash
+curl -X POST https://<buchungs-domain>/api/anfragen \
+  -H "Authorization: Bearer $INTAKE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"arrivalDate":"2027-01-10","departureDate":"2027-02-15","guests":2,"rooms":1,
+       "firstName":"Max","lastName":"Muster","company":"privat","email":"max@example.com",
+       "phone":"0170 000000","message":"…","inquiryType":"private","source":"formular"}'
+```
+
+Antwort: `201 {"success":true,"id":…}`. Ohne gültigen Schlüssel `401`.
+Die Website macht diesen Aufruf bei jeder Anfrage, sobald dort
+`BOOKING_INTAKE_URL` und `BOOKING_INTAKE_KEY` gesetzt sind (übernimmt das Setup-Skript).
+
+## Betrieb auf dem Server
+
+Läuft auf demselben VPS wie die Website, als eigener Dienst
+`quartier-nagold-buchungen` auf Port 3100, erreichbar unter
+https://buchungen.quartier-nagold.de (Caddy).
+
+| Pfad | Inhalt |
+| --- | --- |
+| `/var/www/quartier-nagold-buchungen/current` | aktuelle Version (Symlink auf `releases/…`) |
+| `/var/www/quartier-nagold-buchungen/shared/.env.local` | Passwort, Schlüssel |
+| `/var/www/quartier-nagold-buchungen/shared/data/buchungen.db` | Datenbank – **regelmäßig sichern** |
+
+- **Einrichtung (einmalig, als root):**
+  `curl -fsSL https://raw.githubusercontent.com/iamSamee/buchungen.quartier-nagold.de/main/deploy/server-setup.sh | sudo bash`
+- **Deploy:** jeder Push auf `main` (GitHub Actions, Secrets `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS`, `VPS_HOST`).
+  Manuell: `sudo -u deploy /var/www/quartier-nagold-buchungen/deploy.sh`
+- **Logs:** `journalctl -u quartier-nagold-buchungen -f`
+- Das Repository muss öffentlich bleiben (der Server klont per HTTPS ohne Zugangsdaten) – oder vorher einen Deploy-Key einrichten.

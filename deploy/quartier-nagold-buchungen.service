@@ -1,0 +1,16 @@
+[Unit]
+Description=Quartier Nagold Buchungsverwaltung (Next.js)
+After=network.target
+
+[Service]
+Type=simple
+User=deploy
+WorkingDirectory=/var/www/quartier-nagold-buchungen/current
+Environment=NODE_ENV=production
+Environment=DATA_DIR=/var/www/quartier-nagold-buchungen/shared/data
+ExecStart=/usr/bin/npm start -- -H 127.0.0.1 -p 3100
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

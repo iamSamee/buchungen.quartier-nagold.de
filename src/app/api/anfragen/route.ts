@@ -1,0 +1,76 @@
+/**
+ * Intake for new requests from outside (e.g. the website's inquiry form).
+ *
+ *   POST /api/anfragen
+ *   Authorization: Bearer <INTAKE_API_KEY>
+ *   Content-Type: application/json
+ *
+ * Accepts the same field names the website already sends to its /api/anfrage
+ * (arrivalDate, departureDate, guests, rooms, firstName, lastName, company,
+ * phone, email, message, inquiryType, source). Creates a booking with status
+ * "Anfrage". Disabled while INTAKE_API_KEY is empty.
+ */
+import { createHash, timingSafeEqual } from "node:crypto";
+import { isIsoDate, nightsBetween } from "@/lib/dates";
+import { createBooking, getSetting } from "@/lib/repo";
+
+const json = (status: number, body: unknown) => Response.json(body, { status });
+const hash = (v: string) => createHash("sha256").update(v).digest();
+
+function authorized(request: Request): boolean {
+  const key = process.env.INTAKE_API_KEY ?? "";
+  if (key.length < 16) return false;
+  const given = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  return timingSafeEqual(hash(given), hash(key));
+}
+
+export async function POST(request: Request) {
+  if (!authorized(request)) return json(401, { success: false, error: "unauthorized" });
+
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+  } catch {
+    return json(400, { success: false, error: "invalid_json" });
+  }
+
+  const s = (k: string, max = 2000) => String(body[k] ?? "").trim().slice(0, max);
+  const arrival = s("arrivalDate", 10);
+  const departure = s("departureDate", 10);
+  if (!isIsoDate(arrival) || !isIsoDate(departure) || nightsBetween(arrival, departure) <= 0) {
+    return json(422, { success: false, error: "invalid_dates" });
+  }
+  const guests = Math.min(50, Math.max(1, Math.trunc(Number(body.guests)) || 1));
+  const rooms = Math.max(1, Math.trunc(Number(body.rooms)) || 1);
+
+  const id = createBooking(
+    {
+      status: "request",
+      apartmentId: null,
+      arrival,
+      departure,
+      guests,
+      firstName: s("firstName", 80),
+      lastName: s("lastName", 80),
+      company: s("company", 120),
+      email: s("email", 200),
+      phone: s("phone", 60),
+      message: s("message"),
+      source: s("source", 60) || "website",
+      inquiryType: s("inquiryType", 30),
+      priceOverrideCents: null,
+      depositCents: Number(getSetting("default_deposit_cents", "0")) || 0,
+      paymentStatus: "open",
+      paidCents: 0,
+      notes: rooms > 1 ? `Gewünschte Anzahl Quartiere: ${rooms}` : "",
+      extras: [],
+    },
+    "Anfrage über die Website eingegangen",
+  );
+  return json(201, { success: true, id });
+}
+
+export function GET() {
+  return json(405, { success: false, error: "method_not_allowed" });
+}

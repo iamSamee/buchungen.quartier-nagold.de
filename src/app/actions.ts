@@ -1,0 +1,279 @@
+"use server";
+/** Server actions. Every action checks the session itself. */
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { authConfigured, endSession, loginBlocked, passwordMatches, recordLoginFailure, requireAuth, startSession } from "@/lib/auth";
+import { formatDate, isIsoDate, nightsBetween } from "@/lib/dates";
+import { parseMoney } from "@/lib/pricing";
+import * as repo from "@/lib/repo";
+import { BLOCKING_STATUSES, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
+
+const str = (fd: FormData, k: string, max = 2000) => String(fd.get(k) ?? "").trim().slice(0, max);
+const int = (fd: FormData, k: string, fallback = 0) => {
+  const v = Math.trunc(Number(fd.get(k)));
+  return isFinite(v) ? v : fallback;
+};
+const refreshAll = () => revalidatePath("/", "layout");
+
+// --- Login ----------------------------------------------------------------------------
+export type FormState = { error?: string; fieldErrors?: Record<string, string>; ok?: string };
+
+export async function login(_prev: FormState, fd: FormData): Promise<FormState> {
+  if (!authConfigured()) return { error: "Noch nicht eingerichtet: ADMIN_PASSWORD fehlt in .env.local (mind. 10 Zeichen)." };
+  const h = await headers();
+  const ip = (h.get("x-forwarded-for") ?? h.get("x-real-ip") ?? "unknown").split(",")[0].trim();
+  if (loginBlocked(ip)) return { error: "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen." };
+  if (!passwordMatches(String(fd.get("password") ?? ""))) {
+    recordLoginFailure(ip);
+    return { error: "Das Passwort ist falsch." };
+  }
+  await startSession();
+  redirect("/");
+}
+
+export async function logout() {
+  await endSession();
+  redirect("/login");
+}
+
+// --- Bookings --------------------------------------------------------------------------
+const STATUSES: BookingStatus[] = ["request", "option", "confirmed", "declined", "cancelled"];
+const PAYMENTS: PaymentStatus[] = ["open", "partial", "paid"];
+const EXTRA_UNITS: ExtraUnit[] = ["once", "night", "person", "person_night", "use"];
+
+function parseExtras(raw: string): BookingExtra[] {
+  try {
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list
+      .map((e) => ({
+        extraId: e.extraId == null ? null : Number(e.extraId),
+        name: String(e.name ?? "").slice(0, 120),
+        unit: EXTRA_UNITS.includes(e.unit) ? e.unit : "once",
+        priceCents: Math.max(0, Math.round(Number(e.priceCents) || 0)),
+        quantity: Math.min(999, Math.max(1, Math.trunc(Number(e.quantity) || 1))),
+      }))
+      .filter((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+function readBooking(fd: FormData): { input: repo.BookingInput; errors: Record<string, string> } {
+  const errors: Record<string, string> = {};
+  const status = str(fd, "status") as BookingStatus;
+  const payment = str(fd, "paymentStatus") as PaymentStatus;
+  const aptRaw = str(fd, "apartmentId");
+  const input: repo.BookingInput = {
+    status: STATUSES.includes(status) ? status : "request",
+    apartmentId: aptRaw ? Number(aptRaw) : null,
+    arrival: str(fd, "arrival", 10),
+    departure: str(fd, "departure", 10),
+    guests: int(fd, "guests", 1),
+    firstName: str(fd, "firstName", 80),
+    lastName: str(fd, "lastName", 80),
+    company: str(fd, "company", 120),
+    email: str(fd, "email", 200),
+    phone: str(fd, "phone", 60),
+    message: str(fd, "message"),
+    source: str(fd, "source", 60),
+    inquiryType: str(fd, "inquiryType", 30),
+    priceOverrideCents: str(fd, "priceOverride") ? parseMoney(fd.get("priceOverride")) : null,
+    depositCents: parseMoney(fd.get("deposit")) ?? 0,
+    paymentStatus: PAYMENTS.includes(payment) ? payment : "open",
+    paidCents: parseMoney(fd.get("paid")) ?? 0,
+    notes: str(fd, "notes", 5000),
+    extras: parseExtras(String(fd.get("extras") ?? "[]")),
+  };
+
+  if (!isIsoDate(input.arrival)) errors.arrival = "Bitte ein gültiges Anreisedatum angeben.";
+  if (!isIsoDate(input.departure)) errors.departure = "Bitte ein gültiges Abreisedatum angeben.";
+  else if (!errors.arrival && nightsBetween(input.arrival, input.departure) <= 0) errors.departure = "Die Abreise muss nach der Anreise liegen.";
+  if (input.guests < 1 || input.guests > 50) errors.guests = "Bitte Personenzahl angeben.";
+  if (!input.firstName && !input.lastName && !input.company) errors.lastName = "Bitte Name oder Firma angeben.";
+  if (input.email && !/^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(input.email)) errors.email = "Diese E-Mail-Adresse sieht nicht vollständig aus.";
+  if (str(fd, "priceOverride") && input.priceOverrideCents == null) errors.priceOverride = "Bitte einen gültigen Betrag angeben.";
+  if (BLOCKING_STATUSES.includes(input.status) && !input.apartmentId) errors.apartmentId = "Für eine bestätigte oder reservierte Buchung bitte ein Quartier wählen.";
+  if (input.apartmentId && !repo.listApartments().some((a) => a.id === input.apartmentId)) errors.apartmentId = "Unbekanntes Quartier.";
+  return { input, errors };
+}
+
+const conflictText = (c: repo.Conflict[]) =>
+  "Das Quartier ist in diesem Zeitraum belegt: " + c.map((x) => `${x.label} (${formatDate(x.start)}–${formatDate(x.end)})`).join(", ");
+
+export async function saveBooking(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const id = int(fd, "id");
+  const { input, errors } = readBooking(fd);
+  if (Object.keys(errors).length) return { error: "Bitte die markierten Felder prüfen.", fieldErrors: errors };
+
+  if (input.apartmentId && BLOCKING_STATUSES.includes(input.status)) {
+    const conflicts = repo.findConflicts(input.apartmentId, input.arrival, input.departure, id || undefined);
+    if (conflicts.length) return { error: conflictText(conflicts), fieldErrors: { apartmentId: "Belegt" } };
+  }
+
+  let bookingId = id;
+  if (id) {
+    const before = repo.getBooking(id);
+    if (!before) return { error: "Diese Buchung gibt es nicht mehr." };
+    const statusNote = before.status !== input.status ? ` · Status: ${STATUS_LABEL[before.status]} → ${STATUS_LABEL[input.status]}` : "";
+    repo.updateBooking(id, input, `Buchung bearbeitet${statusNote}`);
+  } else {
+    bookingId = repo.createBooking(input, `Angelegt als „${STATUS_LABEL[input.status]}“`);
+  }
+  refreshAll();
+  redirect(`/buchungen/${bookingId}?gespeichert=1`);
+}
+
+/** Quick status changes from lists and the detail page (accept, reserve, decline, cancel). */
+export async function changeStatus(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const id = int(fd, "id");
+  const status = str(fd, "status") as BookingStatus;
+  const booking = repo.getBooking(id);
+  if (!booking || !STATUSES.includes(status)) return { error: "Aktion nicht möglich." };
+
+  const aptRaw = str(fd, "apartmentId");
+  const apartmentId = aptRaw ? Number(aptRaw) : booking.apartmentId;
+  if (BLOCKING_STATUSES.includes(status)) {
+    if (!apartmentId) return { error: "Bitte zuerst ein Quartier wählen." };
+    const conflicts = repo.findConflicts(apartmentId, booking.arrival, booking.departure, id);
+    if (conflicts.length) return { error: conflictText(conflicts) };
+  }
+  const apt = repo.listApartments().find((a) => a.id === apartmentId);
+  repo.setBookingStatus(id, status, apartmentId, `Status: ${STATUS_LABEL[booking.status]} → ${STATUS_LABEL[status]}${apt && BLOCKING_STATUSES.includes(status) ? ` (${apt.name})` : ""}`);
+  refreshAll();
+  return { ok: `Status geändert: ${STATUS_LABEL[status]}` };
+}
+
+export async function addNote(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const id = int(fd, "id");
+  const text = str(fd, "text", 1000);
+  if (!text || !repo.getBooking(id)) return {};
+  repo.addEvent(id, `Notiz: ${text}`);
+  refreshAll();
+  return { ok: "Notiz gespeichert" };
+}
+
+export async function removeBooking(fd: FormData) {
+  await requireAuth();
+  repo.deleteBooking(int(fd, "id"));
+  refreshAll();
+  redirect("/buchungen?tab=all&geloescht=1");
+}
+
+// --- Availability (blocks) -------------------------------------------------------------------
+export async function addBlockAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const apartmentIds = fd.getAll("apartmentId").map(Number).filter(Boolean);
+  const start = str(fd, "start", 10);
+  const lastNight = str(fd, "end", 10);
+  if (!apartmentIds.length) return { error: "Bitte mindestens ein Quartier wählen." };
+  if (!isIsoDate(start) || !isIsoDate(lastNight) || lastNight < start) return { error: "Bitte einen gültigen Zeitraum angeben." };
+  // The form asks for the last blocked day; stored as exclusive end.
+  const end = new Date(Date.parse(lastNight) + 86_400_000).toISOString().slice(0, 10);
+  for (const apartmentId of apartmentIds) repo.addBlock({ apartmentId, start, end, reason: str(fd, "reason", 200) });
+  refreshAll();
+  return { ok: "Zeitraum gesperrt." };
+}
+
+export async function deleteBlockAction(fd: FormData) {
+  await requireAuth();
+  repo.deleteBlock(int(fd, "id"));
+  refreshAll();
+}
+
+// --- Apartments & prices -----------------------------------------------------------------
+export async function saveApartmentAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const id = int(fd, "id");
+  const name = str(fd, "name", 80);
+  if (!name) return { error: "Bitte einen Namen angeben." };
+  const color = /^#[0-9a-f]{6}$/i.test(str(fd, "color")) ? str(fd, "color") : "#2563eb";
+  const aptId = repo.saveApartment({
+    id: id || undefined,
+    name,
+    color,
+    maxGuests: Math.max(1, int(fd, "maxGuests", 2)),
+    minNights: Math.max(1, int(fd, "minNights", 1)),
+    active: fd.get("active") === "on",
+    sort: int(fd, "sort"),
+    notes: str(fd, "notes", 1000),
+  });
+
+  // Price tiers come as parallel arrays.
+  const labels = fd.getAll("rateLabel").map(String);
+  const mins = fd.getAll("rateMin").map(Number);
+  const prices = fd.getAll("ratePrice");
+  const units = fd.getAll("rateUnit").map(String);
+  const perPerson = fd.getAll("ratePerPerson").map(String);
+  const rates = labels
+    .map((label, i) => ({
+      label: label.trim().slice(0, 60),
+      minNights: Math.max(1, Math.trunc(mins[i] || 1)),
+      priceCents: parseMoney(prices[i]),
+      unit: (units[i] === "month" ? "month" : "night") as RateUnit,
+      perPerson: perPerson[i] === "1",
+    }))
+    .filter((r): r is typeof r & { priceCents: number } => r.priceCents != null);
+  repo.replaceRates(aptId, rates);
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
+export async function addSeasonAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const start = str(fd, "start", 10);
+  const lastNight = str(fd, "end", 10);
+  const price = parseMoney(fd.get("price"));
+  if (!isIsoDate(start) || !isIsoDate(lastNight) || lastNight < start) return { error: "Bitte einen gültigen Zeitraum angeben." };
+  if (price == null) return { error: "Bitte einen Preis angeben." };
+  const end = new Date(Date.parse(lastNight) + 86_400_000).toISOString().slice(0, 10);
+  const apt = str(fd, "apartmentId");
+  repo.addSeason({ apartmentId: apt ? Number(apt) : null, label: str(fd, "label", 60) || "Saison", start, end, priceCents: price });
+  refreshAll();
+  return { ok: "Saisonpreis hinzugefügt." };
+}
+
+export async function deleteSeasonAction(fd: FormData) {
+  await requireAuth();
+  repo.deleteSeason(int(fd, "id"));
+  refreshAll();
+}
+
+export async function saveExtraAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const name = str(fd, "name", 120);
+  const price = parseMoney(fd.get("price"));
+  const unit = str(fd, "unit") as ExtraUnit;
+  if (!name) return { error: "Bitte einen Namen angeben." };
+  if (price == null) return { error: "Bitte einen gültigen Preis angeben." };
+  repo.saveExtra({
+    id: int(fd, "id") || undefined,
+    name,
+    description: str(fd, "description", 300),
+    priceCents: price,
+    unit: EXTRA_UNITS.includes(unit) ? unit : "once",
+    active: fd.get("active") === "on",
+    sort: int(fd, "sort"),
+  });
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
+export async function deleteExtraAction(fd: FormData) {
+  await requireAuth();
+  repo.deleteExtra(int(fd, "id"));
+  refreshAll();
+}
+
+export async function saveSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const deposit = parseMoney(fd.get("defaultDeposit"));
+  if (deposit == null) return { error: "Bitte einen gültigen Betrag angeben." };
+  repo.setSetting("default_deposit_cents", String(deposit));
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
