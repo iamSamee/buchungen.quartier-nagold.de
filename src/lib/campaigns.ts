@@ -12,8 +12,8 @@ import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { db, transaction } from "./db";
 import { todayIso } from "./dates";
-import { appUrl, esc, guestMailHtml, sendMail } from "./mail";
-import { getSetting, setSetting } from "./repo";
+import { appUrl, esc, guestMailHtml, reviewText, sendMail } from "./mail";
+import { getSetting, googleReviewUrl, setSetting } from "./repo";
 
 type Row = Record<string, unknown>;
 const s = (v: unknown) => (v == null ? "" : String(v));
@@ -91,8 +91,8 @@ export function campaignMail(subject: string, body: string, to: { email: string;
   return {
     to: to.email,
     subject,
-    text: `${text}\n\n--\nSie erhalten diese E-Mail, weil Sie bei uns zu Gast waren. Abmelden: ${link}`,
-    html: guestMailHtml(text, footer),
+    text: `${text}${reviewText(googleReviewUrl())}\n\n--\nSie erhalten diese E-Mail, weil Sie bei uns zu Gast waren. Abmelden: ${link}`,
+    html: guestMailHtml(text, footer, googleReviewUrl()),
     logo: true,
     headers: { "List-Unsubscribe": `<${unsubscribeUrl(to.email, true)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
   };

@@ -62,22 +62,36 @@ export async function sendMail(msg: MailMessage): Promise<void> {
 
 /**
  * Branded HTML frame for emails to guests: logo, the text as paragraphs, an
- * optional footer (e.g. unsubscribe link). `body` is plain text and gets escaped.
+ * optional Google review button and an optional footer (e.g. unsubscribe link).
+ * `body` is plain text and gets escaped.
  */
-export function guestMailHtml(body: string, footerHtml = "") {
+export function guestMailHtml(body: string, footerHtml = "", reviewUrl = "") {
   const paragraphs = body
     .trim()
     .split(/\n{2,}/)
     .map((p) => `<p style="margin:0 0 14px">${esc(p).replace(/\n/g, "<br>")}</p>`)
     .join("");
-  return `<!doctype html><html lang="de"><body style="margin:0;background:#f5f6f8;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#101828">
+  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f5f6f8;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#101828">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border:1px solid #e4e7ec;border-radius:12px">
 <tr><td align="center" style="padding:28px 28px 8px"><img src="cid:${LOGO_CID}" width="120" alt="Quartier Nagold" style="display:block;width:120px;height:auto;border:0"></td></tr>
 <tr><td style="padding:12px 32px 20px;font-size:15px;line-height:1.6">${paragraphs}</td></tr>
+${reviewUrl ? reviewBlock(reviewUrl) : ""}
 ${footerHtml ? `<tr><td style="padding:16px 32px 24px;border-top:1px solid #e4e7ec;font-size:12px;line-height:1.5;color:#667085">${footerHtml}</td></tr>` : ""}
 </table></td></tr></table></body></html>`;
 }
+
+function reviewBlock(url: string) {
+  return `<tr><td align="center" style="padding:4px 32px 28px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;border:1px solid #e4e7ec;border-radius:10px"><tr><td align="center" style="padding:18px 20px">
+<p style="margin:0 0 4px;font-size:20px;letter-spacing:2px;color:#f5b400">&#9733;&#9733;&#9733;&#9733;&#9733;</p>
+<p style="margin:0 0 14px;font-size:14px;line-height:1.5;color:#344054">Hat es Ihnen bei uns gefallen? Über eine Bewertung auf Google freuen wir uns sehr.</p>
+<a href="${esc(url)}" style="display:inline-block;background:#0d2340;color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:11px 20px;border-radius:8px">Jetzt auf Google bewerten</a>
+</td></tr></table></td></tr>`;
+}
+
+/** Same request for the plain-text part of an email. */
+export const reviewText = (url: string) => (url ? `\n\nHat es Ihnen bei uns gefallen? Über eine Bewertung auf Google freuen wir uns sehr:\n${url}` : "");
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 

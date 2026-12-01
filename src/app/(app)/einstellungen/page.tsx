@@ -2,7 +2,7 @@ import Link from "next/link";
 import { listUsers, MIN_PASSWORD, requireAuth } from "@/lib/auth";
 import { Icon } from "@/components/Icons";
 import { centsToInput } from "@/lib/pricing";
-import { getSetting } from "@/lib/repo";
+import { getSetting, googleReviewUrl } from "@/lib/repo";
 import { changePasswordAction, logout, saveInvoiceSettingsAction, saveSettingsAction } from "@/app/actions";
 import { getInvoiceSettings, getIssuer, missingIssuerFields } from "@/lib/invoices";
 import { ActionForm } from "@/components/forms";
@@ -38,6 +38,14 @@ export default async function SettingsPage() {
               <div className="field">
                 <label htmlFor="s-deposit">Kaution für neue Buchungen (€)</label>
                 <input id="s-deposit" name="defaultDeposit" className="input" inputMode="decimal" defaultValue={centsToInput(Number(getSetting("default_deposit_cents", "0")))} />
+              </div>
+              <div className="field">
+                <label htmlFor="s-review">Google-Bewertungslink</label>
+                <input id="s-review" name="googleReviewUrl" type="url" className="input" defaultValue={googleReviewUrl()} placeholder="https://…" />
+                <span className="muted small">
+                  Erscheint als Button „Jetzt auf Google bewerten“ in Rechnungs- und Werbemails. Leer lassen, um ihn auszublenden.{" "}
+                  {googleReviewUrl() && <a href={googleReviewUrl()} target="_blank" rel="noopener noreferrer">Link testen</a>}
+                </span>
               </div>
               <div><button className="btn btn-primary">Speichern</button></div>
             </ActionForm>

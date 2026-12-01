@@ -107,6 +107,14 @@ export function getSetting(key: string, fallback = ""): string {
 export const setSetting = (key: string, value: string) =>
   run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
 
+/**
+ * "Write a review" link of the Google business profile "Appartmenthaus Quartier Nagold"
+ * (Place ID derived from the Maps link on the website). Editable in Einstellungen;
+ * an empty value turns the review button in guest emails off.
+ */
+export const DEFAULT_GOOGLE_REVIEW_URL = "https://search.google.com/local/writereview?placeid=ChIJnZljFhlbl0cRoSjPcbpm2oI";
+export const googleReviewUrl = () => getSetting("google_review_url", DEFAULT_GOOGLE_REVIEW_URL).trim();
+
 // --- Availability -----------------------------------------------------------------
 export type Conflict = { kind: "booking" | "block"; label: string; start: string; end: string; id: number };
 

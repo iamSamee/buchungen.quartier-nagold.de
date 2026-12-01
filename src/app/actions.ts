@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { changePassword, checkCredentials, createResetToken, endSession, isBlocked, MIN_PASSWORD, recordHit, requireAuth, resetPassword, startSession } from "@/lib/auth";
-import { appUrl, guestMailHtml, resetEmail, sendMail } from "@/lib/mail";
+import { appUrl, guestMailHtml, resetEmail, reviewText, sendMail } from "@/lib/mail";
 import { formatDate, isIsoDate, nightsBetween } from "@/lib/dates";
 import { formatMoney, parseMoney } from "@/lib/pricing";
 import * as repo from "@/lib/repo";
@@ -342,7 +342,10 @@ export async function saveSettingsAction(_prev: FormState, fd: FormData): Promis
   await requireAuth();
   const deposit = parseMoney(fd.get("defaultDeposit"));
   if (deposit == null) return { error: "Bitte einen gültigen Betrag angeben." };
+  const review = str(fd, "googleReviewUrl", 500);
+  if (review && !/^https:\/\/[^\s]+$/.test(review)) return { error: "Der Bewertungslink muss mit https:// beginnen." };
   repo.setSetting("default_deposit_cents", String(deposit));
+  repo.setSetting("google_review_url", review);
   refreshAll();
   return { ok: "Gespeichert." };
 }
@@ -415,8 +418,8 @@ export async function sendInvoiceAction(_prev: FormState, fd: FormData): Promise
       bcc: fd.get("copy") === "on" ? user.email : undefined,
       replyTo: inv.issuer.email || undefined,
       subject,
-      text,
-      html: guestMailHtml(text),
+      text: text + reviewText(repo.googleReviewUrl()),
+      html: guestMailHtml(text, "", repo.googleReviewUrl()),
       logo: true,
       attachments: [{ filename: `Rechnung-${inv.number}.pdf`, content: Buffer.from(pdf), contentType: "application/pdf" }],
     });
