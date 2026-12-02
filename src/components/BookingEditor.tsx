@@ -32,6 +32,8 @@ export type EditorBooking = {
   paidCents: number;
   notes: string;
   billingAddress: string;
+  vatId: string;
+  accessCodes: string;
   extras: BookingExtra[];
 };
 
@@ -79,6 +81,8 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
       {...props}
     />
   );
+  // Website requests from private guests carry "privat" as company.
+  const showVatId = b.inquiryType === "company" || !!b.vatId || (!!b.company.trim() && b.company.trim().toLowerCase() !== "privat");
   const err = (k: string) => fe[k] && <span className="field-error">{fe[k]}</span>;
 
   return (
@@ -161,6 +165,12 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
                 {apt && b.guests > apt.maxGuests && <span style={{ color: "var(--warning)" }}> · mehr Personen als vorgesehen ({apt.maxGuests})</span>}
               </p>
             )}
+            <div className="field full">
+              <label htmlFor="f-accessCodes">Zugangscodes</label>
+              <textarea id="f-accessCodes" name="accessCodes" className="textarea" rows={2} value={b.accessCodes} onChange={(e) => set("accessCodes", e.target.value)}
+                placeholder={"z. B. Haustür: 1234\nSchlüsselbox: 5678"} autoComplete="off" spellCheck={false} />
+              <span className="muted small">Werden mit der Buchungsbestätigung an den Gast geschickt. Ohne Codes kann keine Bestätigung gesendet werden.</span>
+            </div>
             {blocking && conflicts.length > 0 && (
               <p className="full alert alert-warning">Dieses Quartier ist im gewählten Zeitraum belegt. Bitte Zeitraum oder Quartier ändern.</p>
             )}
@@ -182,18 +192,27 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
                 <option value="longstay">Langzeit</option>
               </select>
             </div>
-            <div className="field"><label htmlFor="f-email">E-Mail</label>{input("email", { type: "email", autoComplete: "off" })}{err("email")}</div>
-            <div className="field"><label htmlFor="f-phone">Telefon</label>{input("phone", { type: "tel", autoComplete: "off" })}</div>
-            <div className="field full">
-              <label htmlFor="f-message">Nachricht des Gastes</label>
-              <textarea id="f-message" name="message" className="textarea" rows={3} value={b.message} onChange={(e) => set("message", e.target.value)} />
-            </div>
+            <div className="field"><label htmlFor="f-email">E-Mail *</label>{input("email", { type: "email", autoComplete: "off", required: true })}{err("email")}</div>
+            <div className="field"><label htmlFor="f-phone">Telefon *</label>{input("phone", { type: "tel", autoComplete: "off", required: true })}{err("phone")}</div>
+            {showVatId ? (
+              <div className="field">
+                <label htmlFor="f-vatId">USt-IdNr. des Gastes</label>
+                {input("vatId", { autoComplete: "off", placeholder: "z. B. DE123456789", spellCheck: false })}
+                <span className="muted small">Erscheint auf der Rechnung.</span>
+              </div>
+            ) : (
+              <input type="hidden" name="vatId" value="" />
+            )}
             <div className="field">
               <label htmlFor="f-source">Quelle</label>
               <input id="f-source" name="source" className="input" list="sources" value={b.source} onChange={(e) => set("source", e.target.value)} placeholder="z. B. Telefon, Website, E-Mail" />
               <datalist id="sources">
                 <option value="Telefon" /><option value="E-Mail" /><option value="Website" /><option value="WhatsApp" /><option value="Stammkunde" />
               </datalist>
+            </div>
+            <div className="field full">
+              <label htmlFor="f-message">Nachricht des Gastes</label>
+              <textarea id="f-message" name="message" className="textarea" rows={3} value={b.message} onChange={(e) => set("message", e.target.value)} />
             </div>
             <div className="field full">
               <label htmlFor="f-billingAddress">Rechnungsadresse</label>

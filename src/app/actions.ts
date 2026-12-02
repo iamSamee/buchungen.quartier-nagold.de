@@ -10,6 +10,8 @@ import { formatMoney, parseMoney } from "@/lib/pricing";
 import * as repo from "@/lib/repo";
 import * as invoices from "@/lib/invoices";
 import * as camp from "@/lib/campaigns";
+import * as guestFolder from "@/lib/guestFolder";
+import { withCodes } from "@/lib/confirmation";
 import { BLOCKING_STATUSES, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
 
 const str = (fd: FormData, k: string, max = 2000) => String(fd.get(k) ?? "").trim().slice(0, max);
@@ -18,6 +20,7 @@ const int = (fd: FormData, k: string, fallback = 0) => {
   return isFinite(v) ? v : fallback;
 };
 const refreshAll = () => revalidatePath("/", "layout");
+const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(e);
 
 // --- Login & password ------------------------------------------------------------------
 export type FormState = { error?: string; fieldErrors?: Record<string, string>; ok?: string };
@@ -143,6 +146,8 @@ function readBooking(fd: FormData): { input: repo.BookingInput; errors: Record<s
     paidCents: parseMoney(fd.get("paid")) ?? 0,
     notes: str(fd, "notes", 5000),
     billingAddress: str(fd, "billingAddress", 500),
+    vatId: str(fd, "vatId", 40).replace(/\s+/g, "").toUpperCase(),
+    accessCodes: str(fd, "accessCodes", 1000).replace(/\r\n?/g, "\n"),
     extras: parseExtras(String(fd.get("extras") ?? "[]")),
   };
 
@@ -151,7 +156,10 @@ function readBooking(fd: FormData): { input: repo.BookingInput; errors: Record<s
   else if (!errors.arrival && nightsBetween(input.arrival, input.departure) <= 0) errors.departure = "Die Abreise muss nach der Anreise liegen.";
   if (input.guests < 1 || input.guests > 50) errors.guests = "Bitte Personenzahl angeben.";
   if (!input.firstName && !input.lastName && !input.company) errors.lastName = "Bitte Name oder Firma angeben.";
-  if (input.email && !/^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(input.email)) errors.email = "Diese E-Mail-Adresse sieht nicht vollständig aus.";
+  if (!input.email) errors.email = "Bitte E-Mail-Adresse angeben.";
+  else if (!validEmail(input.email)) errors.email = "Diese E-Mail-Adresse sieht nicht vollständig aus.";
+  if (!input.phone) errors.phone = "Bitte Telefonnummer angeben.";
+  else if (input.phone.replace(/\D/g, "").length < 6) errors.phone = "Bitte eine vollständige Telefonnummer angeben.";
   if (str(fd, "priceOverride") && input.priceOverrideCents == null) errors.priceOverride = "Bitte einen gültigen Betrag angeben.";
   if (BLOCKING_STATUSES.includes(input.status) && !input.apartmentId) errors.apartmentId = "Für eine bestätigte oder reservierte Buchung bitte ein Quartier wählen.";
   if (input.apartmentId && !repo.listApartments().some((a) => a.id === input.apartmentId)) errors.apartmentId = "Unbekanntes Quartier.";
@@ -214,6 +222,46 @@ export async function addNote(_prev: FormState, fd: FormData): Promise<FormState
   repo.addEvent(id, `Notiz: ${text}`);
   refreshAll();
   return { ok: "Notiz gespeichert" };
+}
+
+/** Booking confirmation to the guest, with the access codes and the guest folder. */
+export async function sendConfirmationAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireAuth();
+  const id = int(fd, "id");
+  const booking = repo.getBooking(id);
+  if (!booking) return { error: "Diese Buchung gibt es nicht mehr." };
+  if (booking.status !== "confirmed") return { error: "Eine Bestätigung kann nur für bestätigte Buchungen gesendet werden." };
+  if (!booking.accessCodes.trim()) return { error: "Bitte zuerst die Zugangscodes in der Buchung eintragen (Bearbeiten)." };
+  const to = str(fd, "to", 200);
+  const subject = str(fd, "subject", 200);
+  const text = str(fd, "text", 5000);
+  if (!validEmail(to)) return { error: "Bitte eine gültige Empfänger-Adresse angeben." };
+  if (!subject || !text) return { error: "Bitte Betreff und Text ausfüllen." };
+
+  const attachFolder = fd.get("guestFolder") === "on";
+  const folder = attachFolder ? guestFolder.readGuestFolder() : null;
+  if (attachFolder && !folder) return { error: "Es ist keine Gästemappe hinterlegt (Einstellungen)." };
+
+  const mail = withCodes(text, booking.accessCodes.trim());
+  const issuer = invoices.getIssuer();
+  try {
+    await sendMail({
+      to,
+      bcc: fd.get("copy") === "on" ? user.email : undefined,
+      replyTo: issuer.email || undefined,
+      subject,
+      text: mail.plain,
+      html: guestMailHtml(mail.body, "", "", mail.boxes),
+      logo: true,
+      attachments: folder ? [{ filename: guestFolder.GUEST_FOLDER_FILENAME, content: folder, contentType: "application/pdf" }] : [],
+    });
+  } catch (err) {
+    console.error("[bestaetigung] Versand fehlgeschlagen:", err);
+    return { error: `Die E-Mail konnte nicht gesendet werden: ${(err as Error).message}` };
+  }
+  repo.markConfirmationSent(id, `Buchungsbestätigung an ${to} gesendet${folder ? " (mit Gästemappe)" : ""}`);
+  refreshAll();
+  return { ok: `Buchungsbestätigung an ${to} gesendet.` };
 }
 
 export async function removeBooking(fd: FormData) {
@@ -350,9 +398,26 @@ export async function saveSettingsAction(_prev: FormState, fd: FormData): Promis
   return { ok: "Gespeichert." };
 }
 
+// --- Guest folder ---------------------------------------------------------------------------
+export async function uploadGuestFolderAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Bitte eine PDF-Datei auswählen." };
+  if (file.size > guestFolder.GUEST_FOLDER_MAX_BYTES) return { error: "Die Datei ist zu groß (höchstens 10 MB)." };
+  const problem = guestFolder.saveGuestFolder(Buffer.from(await file.arrayBuffer()));
+  if (problem) return { error: problem };
+  refreshAll();
+  return { ok: "Gästemappe gespeichert. Sie hängt ab jetzt an jeder Buchungsbestätigung." };
+}
+
+export async function deleteGuestFolderAction() {
+  await requireAuth();
+  guestFolder.deleteGuestFolder();
+  refreshAll();
+}
+
 // --- Invoices ------------------------------------------------------------------------------
 const VAT_RATES = [0, 7, 19];
-const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(e);
 
 export async function createInvoiceAction(_prev: FormState, fd: FormData): Promise<FormState> {
   await requireAuth();
@@ -395,7 +460,7 @@ export async function createInvoiceAction(_prev: FormState, fd: FormData): Promi
   if (fd.get("saveAddress") === "on") {
     // Keep the address lines (without the name/company lines) on the booking for next time.
     const nameLines = new Set([booking.company, `${booking.firstName} ${booking.lastName}`.trim()].filter(Boolean));
-    repo.setBillingAddress(bookingId, recipient.split("\n").filter((l) => !nameLines.has(l.trim())).join("\n"));
+    repo.setBillingAddress(bookingId, recipient.split("\n").filter((l) => !nameLines.has(l.trim()) && !l.trim().startsWith(invoices.VAT_ID_LABEL)).join("\n"));
   }
   repo.addEvent(bookingId, `Rechnung ${inv.number} erstellt (${formatMoney(inv.totalCents)})`);
   refreshAll();

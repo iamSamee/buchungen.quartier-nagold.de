@@ -3,9 +3,11 @@ import { listUsers, MIN_PASSWORD, requireAuth } from "@/lib/auth";
 import { Icon } from "@/components/Icons";
 import { centsToInput } from "@/lib/pricing";
 import { getSetting, googleReviewUrl } from "@/lib/repo";
-import { changePasswordAction, logout, saveInvoiceSettingsAction, saveSettingsAction } from "@/app/actions";
+import { changePasswordAction, deleteGuestFolderAction, logout, saveInvoiceSettingsAction, saveSettingsAction, uploadGuestFolderAction } from "@/app/actions";
+import { guestFolderInfo } from "@/lib/guestFolder";
+import { formatDateTime } from "@/lib/dates";
 import { getInvoiceSettings, getIssuer, missingIssuerFields } from "@/lib/invoices";
-import { ActionForm } from "@/components/forms";
+import { ActionForm, ConfirmButton } from "@/components/forms";
 import { PageHead } from "@/components/ui";
 
 export const metadata = { title: "Einstellungen" };
@@ -17,6 +19,7 @@ export default async function SettingsPage() {
   const issuer = getIssuer();
   const inv = getInvoiceSettings();
   const missing = missingIssuerFields(issuer);
+  const folder = guestFolderInfo();
   return (
     <>
       <PageHead title="Einstellungen" />
@@ -88,6 +91,32 @@ export default async function SettingsPage() {
               </div>
               <p className="muted small">Die USt-Sätze sind Vorschläge und lassen sich je Position ändern (z. B. Aufenthalte über 6 Monate oft umsatzsteuerfrei). Bitte einmal mit dem Steuerberater abstimmen.</p>
               <div><button className="btn btn-primary">Rechnungsdaten speichern</button></div>
+            </ActionForm>
+          </div>
+        </section>
+
+        <section className="card" id="gaestemappe">
+          <div className="card-head"><h2>Gästemappe</h2></div>
+          <div className="card-body stack">
+            <p className="muted small">Ein PDF mit Hausregeln, WLAN, Check-in usw. Es hängt an jeder Buchungsbestätigung.</p>
+            {folder ? (
+              <div className="row">
+                <p className="alert alert-success small" style={{ flex: 1 }}>
+                  Hinterlegt · {Math.max(1, Math.round(folder.size / 1024))} KB · {formatDateTime(folder.updatedAt)}
+                </p>
+                <a href="/einstellungen/gaestemappe" target="_blank" rel="noopener" className="btn btn-sm">Ansehen</a>
+                <form action={deleteGuestFolderAction}><ConfirmButton label="Entfernen" confirmLabel="Wirklich entfernen?" /></form>
+              </div>
+            ) : (
+              <p className="alert alert-warning small">Noch keine Gästemappe hinterlegt.</p>
+            )}
+            <ActionForm action={uploadGuestFolderAction} resetOnSuccess>
+              <div className="field">
+                <label htmlFor="g-file">{folder ? "Neue Version hochladen" : "PDF hochladen"}</label>
+                <input id="g-file" name="file" type="file" accept="application/pdf,.pdf" className="input" required />
+                <span className="muted small">Höchstens 10 MB.</span>
+              </div>
+              <div><button className="btn btn-primary">Hochladen</button></div>
             </ActionForm>
           </div>
         </section>

@@ -7,8 +7,9 @@
  *
  * Accepts the same field names the website already sends to its /api/anfrage
  * (arrivalDate, departureDate, guests, rooms, firstName, lastName, company,
- * phone, email, message, inquiryType, source). Creates a booking with status
- * "Anfrage". Disabled while INTAKE_API_KEY is empty.
+ * phone, email, message, inquiryType, source) plus an optional vatId. Phone and
+ * email are required. Creates a booking with status "Anfrage". Disabled while
+ * INTAKE_API_KEY is empty.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isIsoDate, nightsBetween } from "@/lib/dates";
@@ -41,6 +42,13 @@ export async function POST(request: Request) {
   if (!isIsoDate(arrival) || !isIsoDate(departure) || nightsBetween(arrival, departure) <= 0) {
     return json(422, { success: false, error: "invalid_dates" });
   }
+  const email = s("email", 200);
+  const phone = s("phone", 60);
+  const contactErrors: Record<string, string> = {};
+  if (!/^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(email)) contactErrors.email = "required";
+  if (phone.replace(/\D/g, "").length < 6) contactErrors.phone = "required";
+  if (Object.keys(contactErrors).length) return json(422, { success: false, error: "missing_contact", errors: contactErrors });
+
   const guests = Math.min(50, Math.max(1, Math.trunc(Number(body.guests)) || 1));
   const rooms = Math.max(1, Math.trunc(Number(body.rooms)) || 1);
 
@@ -54,8 +62,8 @@ export async function POST(request: Request) {
       firstName: s("firstName", 80),
       lastName: s("lastName", 80),
       company: s("company", 120),
-      email: s("email", 200),
-      phone: s("phone", 60),
+      email,
+      phone,
       message: s("message"),
       source: s("source", 60) || "website",
       inquiryType: s("inquiryType", 30),
@@ -65,6 +73,8 @@ export async function POST(request: Request) {
       paidCents: 0,
       notes: rooms > 1 ? `Gewünschte Anzahl Quartiere: ${rooms}` : "",
       billingAddress: "",
+      vatId: s("vatId", 40).replace(/\s+/g, "").toUpperCase(),
+      accessCodes: "",
       extras: [],
     },
     "Anfrage über die Website eingegangen",

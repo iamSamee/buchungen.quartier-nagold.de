@@ -36,6 +36,8 @@ export default async function NewBookingPage({ searchParams }: { searchParams: P
           paidCents: 0,
           notes: "",
           billingAddress: "",
+          vatId: "",
+          accessCodes: "",
           extras: [],
         }}
       />

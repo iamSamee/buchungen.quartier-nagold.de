@@ -78,6 +78,9 @@ CREATE TABLE IF NOT EXISTS bookings (
   paid_cents INTEGER NOT NULL DEFAULT 0,
   notes TEXT NOT NULL DEFAULT '',
   billing_address TEXT NOT NULL DEFAULT '',
+  vat_id TEXT NOT NULL DEFAULT '',
+  access_codes TEXT NOT NULL DEFAULT '',
+  confirmation_sent_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -177,7 +180,7 @@ const DEFAULT_RATES: [string, number, number, "night" | "month"][] = [
   ["Ab 6 Monaten", 180, 129000, "month"],
   ["Ab 9 Monaten", 270, 118000, "month"],
 ];
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 /**
  * Starting data: the 10 units from the website, prices and extras as listed there.
@@ -216,9 +219,24 @@ export function db(): DatabaseSync {
   const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (n === 0) transaction(d, () => seed(d));
   else if (version < 1) transaction(d, () => migrateToUnits(d));
+  if (version < 2) addBookingColumns(d);
   d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   instance = d;
   return d;
+}
+
+/** Folder for the database and uploaded files (e.g. the guest folder PDF). */
+export const dataDir = () => DATA_DIR;
+
+/** v2: VAT ID, access codes and "confirmation sent" on bookings. */
+function addBookingColumns(d: DatabaseSync) {
+  const have = new Set((d.prepare("PRAGMA table_info(bookings)").all() as { name: string }[]).map((c) => c.name));
+  const add: [string, string][] = [
+    ["vat_id", "TEXT NOT NULL DEFAULT ''"],
+    ["access_codes", "TEXT NOT NULL DEFAULT ''"],
+    ["confirmation_sent_at", "TEXT"],
+  ];
+  for (const [name, def] of add) if (!have.has(name)) d.exec(`ALTER TABLE bookings ADD COLUMN ${name} ${def}`);
 }
 
 /**

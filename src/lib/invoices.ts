@@ -102,6 +102,9 @@ export function getInvoice(id: number): Invoice | null {
   return r ? toInvoice(r) : null;
 }
 
+/** Line with the guest's VAT ID at the end of the recipient block. */
+export const VAT_ID_LABEL = "USt-IdNr.:";
+
 // --- Draft from a booking ---------------------------------------------------------------------
 export type InvoiceDraft = {
   bookingId: number;
@@ -141,11 +144,12 @@ export function draftFromBooking(bookingId: number): InvoiceDraft | null {
   ];
 
   const name = `${b.firstName} ${b.lastName}`.trim();
-  const recipient = [b.company, name, b.billingAddress].filter((x) => x.trim()).join("\n");
+  const vatLine = b.vatId ? `${VAT_ID_LABEL} ${b.vatId}` : "";
+  const recipient = [b.company, name, b.billingAddress, vatLine].filter((x) => x.trim()).join("\n");
   const today = todayIso();
   return {
     bookingId: b.id,
-    recipient: recipient || guestName(b),
+    recipient: recipient && recipient !== vatLine ? recipient : [guestName(b), vatLine].filter(Boolean).join("\n"),
     recipientEmail: b.email,
     issueDate: today,
     dueDate: addDays(today, cfg.dueDays),

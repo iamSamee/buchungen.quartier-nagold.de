@@ -7,7 +7,9 @@ import { getBooking, guestName, listApartments, listEvents, listRates, listSeaso
 import { availabilityFor } from "@/lib/view";
 import { invoicesForBooking } from "@/lib/invoices";
 import { INVOICE_STATUS_LABEL } from "@/lib/types";
-import { addNote, removeBooking } from "@/app/actions";
+import { addNote, removeBooking, sendConfirmationAction } from "@/app/actions";
+import { CODES_TOKEN, confirmationDraft } from "@/lib/confirmation";
+import { guestFolderInfo } from "@/lib/guestFolder";
 import { ApartmentDot, PageHead, PaymentBadge, StatusBadge } from "@/components/ui";
 import { StatusActions } from "@/components/StatusActions";
 import { ActionForm, ConfirmButton } from "@/components/forms";
@@ -27,6 +29,8 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   const events = listEvents(b.id);
   const outstanding = Math.max(0, b.totalCents - b.paidCents);
   const invoices = invoicesForBooking(b.id);
+  const folder = guestFolderInfo();
+  const draft = confirmationDraft(b, !!folder);
 
   return (
     <>
@@ -63,6 +67,8 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
                 <dd>{b.guests}</dd>
                 {b.inquiryType && (<><dt>Art</dt><dd>{TYPE_LABEL[b.inquiryType] ?? b.inquiryType}</dd></>)}
                 {b.source && (<><dt>Quelle</dt><dd>{b.source}</dd></>)}
+                <dt>Zugangscodes</dt>
+                <dd style={{ whiteSpace: "pre-line" }}>{b.accessCodes ? <b>{b.accessCodes}</b> : <span className="muted">Noch nicht eingetragen</span>}</dd>
               </dl>
             </div>
           </section>
@@ -74,6 +80,44 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
             </div>
           </section>
 
+          <section className="card" id="bestaetigung">
+            <div className="card-head">
+              <h2>Buchungsbestätigung</h2>
+              {b.confirmationSentAt && <span className="badge badge-confirmed" style={{ marginLeft: "auto" }}>gesendet</span>}
+            </div>
+            <div className="card-body stack">
+              {b.status !== "confirmed" ? (
+                <p className="muted small">Kann gesendet werden, sobald die Buchung bestätigt ist.</p>
+              ) : !b.accessCodes.trim() ? (
+                <div className="stack" style={{ gap: 10 }}>
+                  <p className="alert alert-warning small">Für die Bestätigung fehlen noch die Zugangscodes. Bitte in der Buchung eintragen.</p>
+                  <div><Link href={`/buchungen/${b.id}/bearbeiten`} className="btn btn-sm btn-primary">Zugangscodes eintragen</Link></div>
+                </div>
+              ) : (
+                <ActionForm action={sendConfirmationAction}>
+                  <input type="hidden" name="id" value={b.id} />
+                  {b.confirmationSentAt && <p className="alert alert-info small">Zuletzt gesendet am {formatDateTime(b.confirmationSentAt)}. Erneut senden, z. B. wenn sich die Codes geändert haben.</p>}
+                  <div className="field"><label htmlFor="c-to">An</label><input id="c-to" name="to" type="email" className="input" defaultValue={b.email} required /></div>
+                  <div className="field"><label htmlFor="c-subject">Betreff</label><input id="c-subject" name="subject" className="input" defaultValue={draft.subject} required /></div>
+                  <div className="field">
+                    <label htmlFor="c-text">Text</label>
+                    <textarea id="c-text" name="text" className="textarea" rows={16} defaultValue={draft.text} required />
+                    <span className="muted small">
+                      Die Zeile <code>{CODES_TOKEN}</code> wird beim Senden durch die aktuellen Codes ersetzt (hervorgehoben): <b style={{ whiteSpace: "pre-line" }}>{b.accessCodes}</b>
+                    </span>
+                  </div>
+                  {folder ? (
+                    <label className="check small"><input type="checkbox" name="guestFolder" defaultChecked /> Gästemappe anhängen (PDF, {Math.max(1, Math.round(folder.size / 1024))} KB)</label>
+                  ) : (
+                    <p className="alert alert-warning small">Es ist noch keine Gästemappe hinterlegt. <Link href="/einstellungen#gaestemappe">In den Einstellungen hochladen</Link></p>
+                  )}
+                  <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an mich (BCC)</label>
+                  <div><button className="btn btn-primary">{b.confirmationSentAt ? "Erneut senden" : "Bestätigung senden"}</button></div>
+                </ActionForm>
+              )}
+            </div>
+          </section>
+
           <section className="card">
             <div className="card-head"><h2>Gast</h2></div>
             <div className="card-body stack">
@@ -81,6 +125,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
                 <dt>Name</dt>
                 <dd>{`${b.firstName} ${b.lastName}`.trim() || "–"}</dd>
                 {b.company && (<><dt>Firma</dt><dd>{b.company}</dd></>)}
+                {b.vatId && (<><dt>USt-IdNr.</dt><dd>{b.vatId}</dd></>)}
                 <dt>E-Mail</dt>
                 <dd>{b.email ? <a href={`mailto:${b.email}?subject=${encodeURIComponent(`Ihre Anfrage ${b.ref} – Quartier Nagold`)}`}>{b.email}</a> : "–"}</dd>
                 <dt>Telefon</dt>

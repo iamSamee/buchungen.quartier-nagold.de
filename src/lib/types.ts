@@ -84,6 +84,11 @@ export type Booking = {
   paidCents: number;
   notes: string;
   billingAddress: string;
+  /** VAT ID of a business guest (USt-IdNr.), printed on invoices. */
+  vatId: string;
+  /** Door / key box codes, entered by hand for each booking; sent in the booking confirmation. */
+  accessCodes: string;
+  confirmationSentAt: string | null;
   createdAt: string;
   updatedAt: string;
   extras: BookingExtra[];

@@ -95,6 +95,17 @@ curl -X POST https://<buchungs-domain>/api/anfragen \
 ```
 
 Antwort: `201 {"success":true,"id":…}`. Ohne gültigen Schlüssel `401`.
+E-Mail und Telefon sind Pflicht, sonst `422 {"error":"missing_contact"}`.
+Optional: `"vatId"` (USt-IdNr. bei Firmenbuchungen, erscheint auf der Rechnung).
+
+## Buchungsbestätigung
+
+Bei bestätigten Buchungen gibt es auf der Buchungsseite die Karte
+„Buchungsbestätigung“. Sie lässt sich erst senden, wenn in der Buchung die
+Zugangscodes eingetragen sind; die Codes werden beim Senden immer frisch aus
+der Buchung eingesetzt (Zeile `[Zugangscodes]` im Text). Die Gästemappe (PDF,
+max. 10 MB) wird unter Einstellungen hochgeladen, in `$DATA_DIR/gaestemappe.pdf`
+gespeichert und hängt an jeder Bestätigung.
 Die Website macht diesen Aufruf bei jeder Anfrage, sobald dort
 `BOOKING_INTAKE_URL` und `BOOKING_INTAKE_KEY` gesetzt sind (übernimmt das Setup-Skript).
 

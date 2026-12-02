@@ -63,13 +63,20 @@ export async function sendMail(msg: MailMessage): Promise<void> {
 /**
  * Branded HTML frame for emails to guests: logo, the text as paragraphs, an
  * optional Google review button and an optional footer (e.g. unsubscribe link).
- * `body` is plain text and gets escaped.
+ * `body` is plain text and gets escaped. A paragraph that is exactly a key of
+ * `boxes` (e.g. "[Zugangscodes]") is replaced by a highlighted box.
  */
-export function guestMailHtml(body: string, footerHtml = "", reviewUrl = "") {
+export type MailBox = { title: string; text: string };
+export function guestMailHtml(body: string, footerHtml = "", reviewUrl = "", boxes: Record<string, MailBox> = {}) {
   const paragraphs = body
+    .replace(/\r\n?/g, "\n")
     .trim()
     .split(/\n{2,}/)
-    .map((p) => `<p style="margin:0 0 14px">${esc(p).replace(/\n/g, "<br>")}</p>`)
+    .map((p) => {
+      const box = boxes[p.trim()];
+      if (box) return boxHtml(box);
+      return `<p style="margin:0 0 14px">${esc(p).replace(/\n/g, "<br>")}</p>`;
+    })
     .join("");
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f5f6f8;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#101828">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
@@ -79,6 +86,13 @@ export function guestMailHtml(body: string, footerHtml = "", reviewUrl = "") {
 ${reviewUrl ? reviewBlock(reviewUrl) : ""}
 ${footerHtml ? `<tr><td style="padding:16px 32px 24px;border-top:1px solid #e4e7ec;font-size:12px;line-height:1.5;color:#667085">${footerHtml}</td></tr>` : ""}
 </table></td></tr></table></body></html>`;
+}
+
+function boxHtml(box: MailBox) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 18px;background:#f4f1ea;border:1px solid #e6dcc8;border-radius:10px"><tr><td style="padding:16px 20px">
+<p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#8a6d3b">${esc(box.title)}</p>
+<p style="margin:0;font-size:17px;line-height:1.6;font-weight:600;color:#0d2340;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">${esc(box.text).replace(/\n/g, "<br>")}</p>
+</td></tr></table>`;
 }
 
 function reviewBlock(url: string) {
