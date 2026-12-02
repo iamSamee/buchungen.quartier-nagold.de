@@ -11,8 +11,11 @@ import * as repo from "@/lib/repo";
 import * as invoices from "@/lib/invoices";
 import * as camp from "@/lib/campaigns";
 import * as guestFolder from "@/lib/guestFolder";
+import * as contacts from "@/lib/contacts";
+import * as cleaning from "@/lib/cleaning";
+import { DEFAULT_REVIEW_SUBJECT, DEFAULT_REVIEW_TEXT, saveReviewSettings } from "@/lib/reviews";
 import { withCodes } from "@/lib/confirmation";
-import { BLOCKING_STATUSES, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
+import { BLOCKING_STATUSES, normalizeSalutation, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
 
 const str = (fd: FormData, k: string, max = 2000) => String(fd.get(k) ?? "").trim().slice(0, max);
 const int = (fd: FormData, k: string, fallback = 0) => {
@@ -132,6 +135,7 @@ function readBooking(fd: FormData): { input: repo.BookingInput; errors: Record<s
     arrival: str(fd, "arrival", 10),
     departure: str(fd, "departure", 10),
     guests: int(fd, "guests", 1),
+    salutation: normalizeSalutation(str(fd, "salutation", 10)),
     firstName: str(fd, "firstName", 80),
     lastName: str(fd, "lastName", 80),
     company: str(fd, "company", 120),
@@ -251,7 +255,7 @@ export async function sendConfirmationAction(_prev: FormState, fd: FormData): Pr
       replyTo: issuer.email || undefined,
       subject,
       text: mail.plain,
-      html: guestMailHtml(mail.body, "", "", mail.boxes),
+      html: guestMailHtml(mail.body, { boxes: mail.boxes }),
       logo: true,
       attachments: folder ? [{ filename: guestFolder.GUEST_FOLDER_FILENAME, content: folder, contentType: "application/pdf" }] : [],
     });
@@ -398,6 +402,44 @@ export async function saveSettingsAction(_prev: FormState, fd: FormData): Promis
   return { ok: "Gespeichert." };
 }
 
+export async function saveReviewSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const enabled = fd.get("enabled") === "on";
+  const subject = str(fd, "subject", 200) || DEFAULT_REVIEW_SUBJECT;
+  const text = str(fd, "text", 5000).replace(/\r\n?/g, "\n") || DEFAULT_REVIEW_TEXT;
+  if (enabled && !repo.googleReviewUrl()) return { error: "Bitte zuerst oben den Google-Bewertungslink eintragen." };
+  saveReviewSettings({ enabled, subject, text });
+  refreshAll();
+  return { ok: enabled ? "Gespeichert. Gäste bekommen die Bewertungsanfrage am Tag nach der Abreise." : "Gespeichert. Die automatische Bewertungsanfrage ist aus." };
+}
+
+export async function saveCleaningSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const recipients = cleaning.parseRecipients(str(fd, "recipients", 1000));
+  const bad = cleaning.invalidRecipients(recipients);
+  if (bad.length) return { error: `Ungültige E-Mail-Adresse: ${bad.join(", ")}` };
+  const enabled = fd.get("enabled") === "on";
+  if (enabled && !recipients.length) return { error: "Bitte mindestens eine E-Mail-Adresse angeben." };
+  cleaning.saveCleaningSettings({ enabled, recipients, fromHour: Math.min(20, Math.max(5, int(fd, "fromHour", 8))) });
+  refreshAll();
+  return { ok: enabled ? "Gespeichert. Am Abreisetag geht automatisch ein Reinigungsauftrag raus." : "Gespeichert. Automatische Reinigungsaufträge sind aus." };
+}
+
+export async function sendCleaningJobAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const id = int(fd, "id");
+  const booking = repo.getBooking(id);
+  if (!booking) return { error: "Diese Buchung gibt es nicht mehr." };
+  const { recipients } = cleaning.getCleaningSettings();
+  try {
+    await cleaning.sendCleaningJob(id, recipients);
+  } catch (err) {
+    return { error: `Nicht gesendet: ${(err as Error).message}` };
+  }
+  refreshAll();
+  return { ok: `Reinigungsauftrag an ${recipients.join(", ")} gesendet.` };
+}
+
 // --- Guest folder ---------------------------------------------------------------------------
 export async function uploadGuestFolderAction(_prev: FormState, fd: FormData): Promise<FormState> {
   await requireAuth();
@@ -484,7 +526,7 @@ export async function sendInvoiceAction(_prev: FormState, fd: FormData): Promise
       replyTo: inv.issuer.email || undefined,
       subject,
       text: text + reviewText(repo.googleReviewUrl()),
-      html: guestMailHtml(text, "", repo.googleReviewUrl()),
+      html: guestMailHtml(text, { reviewUrl: repo.googleReviewUrl() }),
       logo: true,
       attachments: [{ filename: `Rechnung-${inv.number}.pdf`, content: Buffer.from(pdf), contentType: "application/pdf" }],
     });
@@ -555,10 +597,14 @@ export async function sendCampaignAction(_prev: FormState, fd: FormData): Promis
   const body = str(fd, "body", 10000);
   const mode = str(fd, "mode");
   if (!subject || !body) return { error: "Bitte Betreff und Text ausfüllen." };
+  const ctaLabel = str(fd, "ctaLabel", 60);
+  const ctaUrl = str(fd, "ctaUrl", 500);
+  if (ctaLabel && !/^(https:\/\/|mailto:|tel:)[^\s]+$/.test(ctaUrl)) return { error: "Der Button-Link muss mit https://, mailto: oder tel: beginnen." };
+  const cta = ctaLabel && ctaUrl ? { label: ctaLabel, url: ctaUrl } : null;
 
   if (mode === "test") {
     try {
-      await sendMail(camp.campaignMail(`[Test] ${subject}`, body, { email: user.email, firstName: user.name.split(" ")[0] ?? "", name: user.name }));
+      await sendMail(camp.campaignMail(`[Test] ${subject}`, body, { email: user.email, firstName: user.name.split(" ")[0] ?? "", name: user.name }, cta, subject));
     } catch (err) {
       return { error: `Testmail fehlgeschlagen: ${(err as Error).message}` };
     }
@@ -568,10 +614,30 @@ export async function sendCampaignAction(_prev: FormState, fd: FormData): Promis
   const chosen = new Set(fd.getAll("email").map((e) => String(e).toLowerCase()));
   const recipients = camp.listRecipients(fd.get("onlyPast") === "1").filter((r) => chosen.has(r.email));
   if (!recipients.length) return { error: "Bitte mindestens einen Empfänger auswählen." };
-  camp.createCampaign(subject, body, user.email, recipients);
+  camp.createCampaign(subject, body, user.email, recipients, cta);
   camp.kickCampaigns();
   revalidatePath("/werbung");
   return { ok: `Versand gestartet: ${recipients.length} E-Mail${recipients.length === 1 ? "" : "s"}. Der Fortschritt steht unten bei „Bisherige Werbemails“.` };
+}
+
+export async function importContactsAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAuth();
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Bitte eine CSV-Datei auswählen." };
+  if (file.size > 5 * 1024 * 1024) return { error: "Die Datei ist zu groß (höchstens 5 MB)." };
+  if (/\.xlsx?$/i.test(file.name)) return { error: "Bitte die Liste in Excel als CSV speichern (Datei → Speichern unter → CSV UTF-8) und diese Datei hochladen." };
+  const r = contacts.importContactsCsv(Buffer.from(await file.arrayBuffer()));
+  if (r.error) return { error: r.error };
+  revalidatePath("/werbung");
+  const parts = [`${r.added} neu`, `${r.updated} aktualisiert`];
+  if (r.skipped) parts.push(`${r.skipped} übersprungen (ohne gültige E-Mail-Adresse)`);
+  return { ok: `Gästeliste importiert: ${parts.join(", ")}.` };
+}
+
+export async function deleteContactsAction() {
+  await requireAuth();
+  contacts.deleteAllContacts();
+  revalidatePath("/werbung");
 }
 
 export async function stopCampaignAction(fd: FormData) {

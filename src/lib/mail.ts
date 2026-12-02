@@ -61,13 +61,17 @@ export async function sendMail(msg: MailMessage): Promise<void> {
 }
 
 /**
- * Branded HTML frame for emails to guests: logo, the text as paragraphs, an
- * optional Google review button and an optional footer (e.g. unsubscribe link).
+ * Branded HTML frame for emails to guests: logo top left, optional heading, the
+ * text as paragraphs, an optional call-to-action button, an optional Google
+ * review button and an optional footer (e.g. unsubscribe link).
  * `body` is plain text and gets escaped. A paragraph that is exactly a key of
  * `boxes` (e.g. "[Zugangscodes]") is replaced by a highlighted box.
  */
 export type MailBox = { title: string; text: string };
-export function guestMailHtml(body: string, footerHtml = "", reviewUrl = "", boxes: Record<string, MailBox> = {}) {
+export type MailCta = { label: string; url: string };
+export type GuestMailOptions = { heading?: string; cta?: MailCta | null; reviewUrl?: string; footerHtml?: string; boxes?: Record<string, MailBox> };
+export function guestMailHtml(body: string, opts: GuestMailOptions = {}) {
+  const { heading = "", cta = null, reviewUrl = "", footerHtml = "", boxes = {} } = opts;
   const paragraphs = body
     .replace(/\r\n?/g, "\n")
     .trim()
@@ -81,8 +85,10 @@ export function guestMailHtml(body: string, footerHtml = "", reviewUrl = "", box
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f5f6f8;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#101828">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border:1px solid #e4e7ec;border-radius:12px">
-<tr><td align="center" style="padding:28px 28px 8px"><img src="cid:${LOGO_CID}" width="120" alt="Quartier Nagold" style="display:block;width:120px;height:auto;border:0"></td></tr>
-<tr><td style="padding:12px 32px 20px;font-size:15px;line-height:1.6">${paragraphs}</td></tr>
+<tr><td align="left" style="padding:28px 32px 8px"><img src="cid:${LOGO_CID}" width="110" alt="Quartier Nagold" style="display:block;width:110px;height:auto;border:0"></td></tr>
+${heading ? `<tr><td style="padding:16px 32px 0"><h1 style="margin:0;font-size:21px;line-height:1.3;font-weight:700;color:#0d2340">${esc(heading)}</h1></td></tr>` : ""}
+<tr><td style="padding:16px 32px ${cta ? "4px" : "20px"};font-size:15px;line-height:1.6">${paragraphs}</td></tr>
+${cta ? `<tr><td align="left" style="padding:8px 32px 28px"><a href="${esc(cta.url)}" style="display:inline-block;background:#0d2340;color:#fff;text-decoration:none;font-weight:600;font-size:15px;padding:13px 24px;border-radius:8px">${esc(cta.label)}</a></td></tr>` : ""}
 ${reviewUrl ? reviewBlock(reviewUrl) : ""}
 ${footerHtml ? `<tr><td style="padding:16px 32px 24px;border-top:1px solid #e4e7ec;font-size:12px;line-height:1.5;color:#667085">${footerHtml}</td></tr>` : ""}
 </table></td></tr></table></body></html>`;

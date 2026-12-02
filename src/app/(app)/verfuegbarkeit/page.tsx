@@ -1,12 +1,14 @@
+import Link from "next/link";
 import { requireAuth } from "@/lib/auth";
-import { addDays, formatDate, nightsBetween, todayIso } from "@/lib/dates";
+import { addDays, formatDate, isIsoDate, nightsBetween, nightsLabel, todayIso } from "@/lib/dates";
+import { availabilityFor } from "@/lib/view";
 import { listApartments, listBlocks } from "@/lib/repo";
 import { addBlockAction, deleteBlockAction } from "@/app/actions";
 import { ActionForm, ConfirmButton } from "@/components/forms";
 import { ApartmentDot, PageHead } from "@/components/ui";
 import type { Apartment, Block } from "@/lib/types";
 
-export const metadata = { title: "Verfügbarkeit" };
+export const metadata = { title: "Freie Quartiere" };
 
 function BlockTable({ rows, aptById }: { rows: Block[]; aptById: Map<number, Apartment> }) {
   return (
@@ -34,10 +36,25 @@ function BlockTable({ rows, aptById }: { rows: Block[]; aptById: Map<number, Apa
   );
 }
 
-export default async function AvailabilityPage() {
+type Search = { von?: string; bis?: string; personen?: string };
+
+export default async function AvailabilityPage({ searchParams }: { searchParams: Promise<Search> }) {
   await requireAuth();
+  const sp = await searchParams;
   const today = todayIso();
   const apartments = listApartments();
+
+  // Search: which Quartiere are free in the period? Default: from today for the usual minimum stay.
+  const defaultNights = Math.max(1, apartments.find((a) => a.active)?.minNights ?? 29);
+  const from = isIsoDate(sp.von) ? sp.von : today;
+  const lastNight = isIsoDate(sp.bis) && sp.bis >= from ? sp.bis : addDays(from, defaultNights - 1);
+  const to = addDays(lastNight, 1); // exclusive (departure day)
+  const guests = Math.min(50, Math.max(0, Math.trunc(Number(sp.personen)) || 0));
+  const nights = nightsBetween(from, to);
+  const results = availabilityFor(from, to).sort((a, b) => Number(a.busy.length > 0) - Number(b.busy.length > 0));
+  const freeCount = results.filter((r) => !r.busy.length).length;
+  const bookHref = (aptId: number) => `/buchungen/neu?apt=${aptId}&from=${from}&to=${to}${guests ? `&guests=${guests}` : ""}`;
+
   const aptById = new Map(apartments.map((a) => [a.id, a]));
   const blocks = listBlocks();
   const upcoming = blocks.filter((b) => b.end > today);
@@ -45,7 +62,54 @@ export default async function AvailabilityPage() {
 
   return (
     <>
-      <PageHead title="Verfügbarkeit" subtitle="Zeiträume sperren, in denen ein Quartier nicht vermietet wird – z. B. Renovierung, Eigennutzung oder Buchungen über andere Portale." />
+      <PageHead title="Freie Quartiere & Sperrzeiten" subtitle="Schnell sehen, welche Quartiere in einem Zeitraum frei sind, z. B. bei einer Anfrage am Telefon. Unten lassen sich Zeiträume sperren." />
+
+      <section className="card" style={{ marginBottom: 16 }}>
+        <div className="card-head"><h2>Welche Quartiere sind frei?</h2></div>
+        <div className="card-body stack">
+          <form method="get" className="row" style={{ alignItems: "flex-end" }}>
+            <div className="field" style={{ flex: "1 1 150px" }}><label htmlFor="s-von">Anreise</label><input id="s-von" name="von" type="date" className="input" defaultValue={from} required /></div>
+            <div className="field" style={{ flex: "1 1 150px" }}><label htmlFor="s-bis">Letzte Nacht</label><input id="s-bis" name="bis" type="date" className="input" defaultValue={lastNight} required /></div>
+            <div className="field" style={{ flex: "0 1 110px" }}><label htmlFor="s-personen">Personen</label><input id="s-personen" name="personen" type="number" min={1} max={50} className="input" defaultValue={guests || ""} placeholder="–" /></div>
+            <button className="btn btn-primary">Prüfen</button>
+          </form>
+          <p className="muted small">
+            {formatDate(from)} – {formatDate(to)} (Abreise) · {nightsLabel(nights)} · <b style={{ color: freeCount ? "var(--success)" : "var(--danger)" }}>{freeCount} von {results.length} Quartieren frei</b>
+          </p>
+        </div>
+        <div className="list">
+          {results.map((r) => {
+            const free = r.busy.length === 0;
+            const tooSmall = guests > r.maxGuests;
+            const apt = aptById.get(r.id);
+            const shortStay = apt && nights < apt.minNights;
+            return (
+              <div key={r.id} className="list-item" style={{ opacity: free ? 1 : 0.75 }}>
+                <ApartmentDot color={r.color} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600 }}>{r.name}{r.notes && <span className="muted" style={{ fontWeight: 400 }}> · {r.notes}</span>}</div>
+                  <div className="muted small">
+                    bis {r.maxGuests} Pers.
+                    {free && tooSmall && <span style={{ color: "var(--warning)" }}> · zu klein für {guests} Personen</span>}
+                    {free && shortStay && <span style={{ color: "var(--warning)" }}> · unter dem Mindestaufenthalt von {apt.minNights} Nächten</span>}
+                    {!free && <> · belegt: {r.busy.join(", ")}</>}
+                  </div>
+                </div>
+                {free ? (
+                  <>
+                    <span className="badge badge-confirmed">frei</span>
+                    <Link href={bookHref(r.id)} className="btn btn-sm">Buchen</Link>
+                  </>
+                ) : (
+                  <span className="badge badge-cancelled">belegt</span>
+                )}
+              </div>
+            );
+          })}
+          {results.length === 0 && <p className="empty">Keine aktiven Quartiere.</p>}
+        </div>
+      </section>
+
       <div className="grid-3">
         <section className="card">
           <div className="card-head"><h2>Gesperrte Zeiträume</h2></div>

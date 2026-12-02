@@ -7,13 +7,15 @@
  *
  * Accepts the same field names the website already sends to its /api/anfrage
  * (arrivalDate, departureDate, guests, rooms, firstName, lastName, company,
- * phone, email, message, inquiryType, source) plus an optional vatId. Phone and
+ * phone, email, message, inquiryType, source) plus optional vatId and salutation
+ * ("Herr" / "Frau"). Phone and
  * email are required. Creates a booking with status "Anfrage". Disabled while
  * INTAKE_API_KEY is empty.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isIsoDate, nightsBetween } from "@/lib/dates";
 import { createBooking, getSetting } from "@/lib/repo";
+import { normalizeSalutation } from "@/lib/types";
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
 const hash = (v: string) => createHash("sha256").update(v).digest();
@@ -59,6 +61,7 @@ export async function POST(request: Request) {
       arrival,
       departure,
       guests,
+      salutation: normalizeSalutation(s("salutation", 10) || s("anrede", 10)),
       firstName: s("firstName", 80),
       lastName: s("lastName", 80),
       company: s("company", 120),

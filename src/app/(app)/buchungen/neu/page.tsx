@@ -8,7 +8,7 @@ import type { BookingStatus } from "@/lib/types";
 
 export const metadata = { title: "Neue Buchung" };
 
-export default async function NewBookingPage({ searchParams }: { searchParams: Promise<{ apt?: string; from?: string; status?: string }> }) {
+export default async function NewBookingPage({ searchParams }: { searchParams: Promise<{ apt?: string; from?: string; to?: string; guests?: string; status?: string }> }) {
   await requireAuth();
   const sp = await searchParams;
   const data = editorData();
@@ -26,9 +26,9 @@ export default async function NewBookingPage({ searchParams }: { searchParams: P
           status,
           apartmentId: apt?.id ?? null,
           arrival,
-          departure: arrival ? addDays(arrival, minNights) : "",
-          guests: Math.min(2, apt?.maxGuests ?? 2),
-          firstName: "", lastName: "", company: "", email: "", phone: "", message: "",
+          departure: arrival ? (isIsoDate(sp.to) && sp.to > arrival ? sp.to : addDays(arrival, minNights)) : "",
+          guests: Math.min(50, Math.max(1, Math.trunc(Number(sp.guests)) || Math.min(2, apt?.maxGuests ?? 2))),
+          salutation: "", firstName: "", lastName: "", company: "", email: "", phone: "", message: "",
           source: "", inquiryType: "",
           priceOverrideCents: null,
           depositCents: Number(getSetting("default_deposit_cents", "0")) || 0,

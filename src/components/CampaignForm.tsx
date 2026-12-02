@@ -5,9 +5,9 @@ import { startTransition, useActionState, useState } from "react";
 import { sendCampaignAction, type FormState } from "@/app/actions";
 import { formatDate } from "@/lib/dates";
 
-type R = { email: string; firstName: string; name: string; stays: number; lastDeparture: string };
+type R = { email: string; firstName: string; name: string; greeting: string; stays: number; lastDeparture: string; imported: boolean };
 
-const TEMPLATE = `Hallo {vorname},
+const TEMPLATE = `{anrede},
 
 vielen Dank, dass Sie bei uns im Quartier Nagold gewohnt haben!
 
@@ -18,7 +18,7 @@ Einfach auf diese E-Mail antworten oder anrufen: 0711 25264624
 Herzliche Grüße
 Ihr Team vom Quartier Nagold`;
 
-export function CampaignForm({ past, all }: { past: R[]; all: R[] }) {
+export function CampaignForm({ past, all, ctaDefault }: { past: R[]; all: R[]; ctaDefault: { label: string; url: string } }) {
   const router = useRouter();
   const [state, action, pending] = useActionState<FormState, FormData>(sendCampaignAction, {});
   const [onlyPast, setOnlyPast] = useState(true);
@@ -50,7 +50,12 @@ export function CampaignForm({ past, all }: { past: R[]; all: R[] }) {
           <div className="field">
             <label htmlFor="c-body">Text</label>
             <textarea id="c-body" name="body" className="textarea" rows={16} required defaultValue={TEMPLATE} />
-            <span className="muted small">Platzhalter: <code>{"{vorname}"}</code> und <code>{"{name}"}</code> werden pro Gast ersetzt. Logo und Abmeldelink kommen automatisch dazu.</span>
+            <span className="muted small">Der Betreff erscheint als Überschrift über dem Text. Platzhalter: <code>{"{anrede}"}</code> wird zu „Sehr geehrte Frau Muster“ (ohne bekannte Anrede: „Guten Tag Max Muster“), <code>{"{vorname}"}</code> und <code>{"{name}"}</code> zum Namen. Logo und Abmeldelink kommen automatisch dazu.</span>
+          </div>
+          <div className="form-grid">
+            <div className="field"><label htmlFor="c-cta-label">Button-Text</label><input id="c-cta-label" name="ctaLabel" className="input" maxLength={60} defaultValue={ctaDefault.label} /></div>
+            <div className="field"><label htmlFor="c-cta-url">Button-Link</label><input id="c-cta-url" name="ctaUrl" className="input" maxLength={500} defaultValue={ctaDefault.url} placeholder="https://…" /></div>
+            <span className="full muted small">Erscheint als Button unter dem Text, z. B. zum Anfrageformular auf der Website oder „tel:071125264624“. Button-Text leer lassen, um keinen Button zu zeigen.</span>
           </div>
           {state.error && <p className="alert alert-error" role="alert">{state.error}</p>}
           {state.ok && <p className="alert alert-success" role="status">{state.ok}</p>}
@@ -77,7 +82,7 @@ export function CampaignForm({ past, all }: { past: R[]; all: R[] }) {
         <div className="card-body stack" style={{ gap: 10 }}>
           <div className="row small">
             <label className="check"><input type="radio" checked={onlyPast} onChange={() => setOnlyPast(true)} /> Ehemalige Gäste ({past.length})</label>
-            <label className="check"><input type="radio" checked={!onlyPast} onChange={() => setOnlyPast(false)} /> Alle bestätigten Gäste ({all.length})</label>
+            <label className="check"><input type="radio" checked={!onlyPast} onChange={() => setOnlyPast(false)} /> Alle Gäste, auch aktuelle und künftige ({all.length})</label>
           </div>
           <div className="row small">
             <button type="button" className="btn-link" onClick={() => setUnchecked(new Set())}>Alle auswählen</button>
@@ -91,7 +96,9 @@ export function CampaignForm({ past, all }: { past: R[]; all: R[] }) {
               <input type="checkbox" name="email" value={r.email} checked={!unchecked.has(r.email)} onChange={() => toggle(r.email)} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>{r.name || r.email}</div>
-                <div className="muted small" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{r.email} · {r.stays}× · zuletzt bis {formatDate(r.lastDeparture)}</div>
+                <div className="muted small" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {r.email} · {r.imported ? "aus der Gästeliste" : `${r.stays}× · zuletzt bis ${formatDate(r.lastDeparture)}`}
+                </div>
               </div>
             </label>
           ))}

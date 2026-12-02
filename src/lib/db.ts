@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   arrival TEXT NOT NULL,
   departure TEXT NOT NULL,
   guests INTEGER NOT NULL DEFAULT 1,
+  salutation TEXT NOT NULL DEFAULT '',
   first_name TEXT NOT NULL DEFAULT '',
   last_name TEXT NOT NULL DEFAULT '',
   company TEXT NOT NULL DEFAULT '',
@@ -81,6 +82,9 @@ CREATE TABLE IF NOT EXISTS bookings (
   vat_id TEXT NOT NULL DEFAULT '',
   access_codes TEXT NOT NULL DEFAULT '',
   confirmation_sent_at TEXT,
+  review_sent_at TEXT,
+  cleaning_notified_at TEXT,
+  cleaning_done_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -155,6 +159,8 @@ CREATE TABLE IF NOT EXISTS campaigns (
   subject TEXT NOT NULL,
   body TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'sending' CHECK (status IN ('sending','done','stopped')),
+  cta_label TEXT NOT NULL DEFAULT '',
+  cta_url TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   created_by TEXT NOT NULL DEFAULT ''
 );
@@ -164,11 +170,25 @@ CREATE TABLE IF NOT EXISTS campaign_recipients (
   email TEXT NOT NULL,
   first_name TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',
+  greeting TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed','skipped')),
   error TEXT NOT NULL DEFAULT '',
   sent_at TEXT
 );
 CREATE INDEX IF NOT EXISTS campaign_recipients_status ON campaign_recipients(campaign_id, status);
+-- Former guests imported from the old guest list (for promotional emails).
+CREATE TABLE IF NOT EXISTS contacts (
+  id INTEGER PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  salutation TEXT NOT NULL DEFAULT '',
+  first_name TEXT NOT NULL DEFAULT '',
+  last_name TEXT NOT NULL DEFAULT '',
+  company TEXT NOT NULL DEFAULT '',
+  mobile TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 /** 10 well distinguishable calendar colours for Quartier 1-10. */
@@ -180,7 +200,7 @@ const DEFAULT_RATES: [string, number, number, "night" | "month"][] = [
   ["Ab 6 Monaten", 180, 129000, "month"],
   ["Ab 9 Monaten", 270, 118000, "month"],
 ];
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 6;
 
 /**
  * Starting data: the 10 units from the website, prices and extras as listed there.
@@ -219,7 +239,7 @@ export function db(): DatabaseSync {
   const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (n === 0) transaction(d, () => seed(d));
   else if (version < 1) transaction(d, () => migrateToUnits(d));
-  if (version < 2) addBookingColumns(d);
+  if (version < 6) addColumns(d);
   d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   instance = d;
   return d;
@@ -228,15 +248,28 @@ export function db(): DatabaseSync {
 /** Folder for the database and uploaded files (e.g. the guest folder PDF). */
 export const dataDir = () => DATA_DIR;
 
-/** v2: VAT ID, access codes and "confirmation sent" on bookings. */
-function addBookingColumns(d: DatabaseSync) {
-  const have = new Set((d.prepare("PRAGMA table_info(bookings)").all() as { name: string }[]).map((c) => c.name));
-  const add: [string, string][] = [
-    ["vat_id", "TEXT NOT NULL DEFAULT ''"],
-    ["access_codes", "TEXT NOT NULL DEFAULT ''"],
-    ["confirmation_sent_at", "TEXT"],
+/**
+ * Columns added after the first release (missing ones are added, existing ones left alone).
+ * v2: VAT ID, access codes, "confirmation sent". v3: "review request sent". v4: salutation, greeting.
+ * v5: call-to-action button of promotional emails. v6: cleaning job sent / done.
+ */
+function addColumns(d: DatabaseSync) {
+  const add: [string, string, string][] = [
+    ["bookings", "vat_id", "TEXT NOT NULL DEFAULT ''"],
+    ["bookings", "access_codes", "TEXT NOT NULL DEFAULT ''"],
+    ["bookings", "confirmation_sent_at", "TEXT"],
+    ["bookings", "review_sent_at", "TEXT"],
+    ["bookings", "salutation", "TEXT NOT NULL DEFAULT ''"],
+    ["campaign_recipients", "greeting", "TEXT NOT NULL DEFAULT ''"],
+    ["campaigns", "cta_label", "TEXT NOT NULL DEFAULT ''"],
+    ["campaigns", "cta_url", "TEXT NOT NULL DEFAULT ''"],
+    ["bookings", "cleaning_notified_at", "TEXT"],
+    ["bookings", "cleaning_done_at", "TEXT"],
   ];
-  for (const [name, def] of add) if (!have.has(name)) d.exec(`ALTER TABLE bookings ADD COLUMN ${name} ${def}`);
+  for (const [table, name, def] of add) {
+    const have = (d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === name);
+    if (!have) d.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
+  }
 }
 
 /**

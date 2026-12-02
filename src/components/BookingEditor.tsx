@@ -8,7 +8,7 @@ import { startTransition, useActionState, useMemo, useState } from "react";
 import { saveBooking, type FormState } from "@/app/actions";
 import { formatDate, nightsBetween, nightsLabel, overlaps } from "@/lib/dates";
 import { calculateQuote, centsToInput, extraMultiplier, formatMoney, parseMoney } from "@/lib/pricing";
-import { BLOCKING_STATUSES, EXTRA_UNIT_LABEL, PAYMENT_LABEL, STATUS_LABEL, type Apartment, type BookingExtra, type BookingStatus, type Extra, type ExtraUnit, type PaymentStatus, type Rate, type Season } from "@/lib/types";
+import { BLOCKING_STATUSES, EXTRA_UNIT_LABEL, PAYMENT_LABEL, STATUS_LABEL, type Apartment, type BookingExtra, type BookingStatus, type Extra, type ExtraUnit, type PaymentStatus, type Rate, type Salutation, type Season } from "@/lib/types";
 
 export type Occupied = { apartmentId: number; start: string; end: string; label: string; bookingId: number | null };
 export type EditorBooking = {
@@ -18,6 +18,7 @@ export type EditorBooking = {
   arrival: string;
   departure: string;
   guests: number;
+  salutation: Salutation;
   firstName: string;
   lastName: string;
   company: string;
@@ -180,7 +181,17 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
         <section className="card">
           <div className="card-head"><h2>Gast</h2></div>
           <div className="card-body form-grid">
-            <div className="field"><label htmlFor="f-firstName">Vorname</label>{input("firstName", { autoComplete: "off" })}</div>
+            <div className="field">
+              <label htmlFor="f-firstName">Vorname</label>
+              <div className="row" style={{ flexWrap: "nowrap", gap: 6 }}>
+                <select name="salutation" className="select" aria-label="Anrede" value={b.salutation} onChange={(e) => set("salutation", e.target.value as Salutation)} style={{ width: 92, flex: "none" }}>
+                  <option value="">Anrede</option>
+                  <option value="Herr">Herr</option>
+                  <option value="Frau">Frau</option>
+                </select>
+                {input("firstName", { autoComplete: "off" })}
+              </div>
+            </div>
             <div className="field"><label htmlFor="f-lastName">Nachname</label>{input("lastName", { autoComplete: "off" })}{err("lastName")}</div>
             <div className="field"><label htmlFor="f-company">Firma</label>{input("company", { autoComplete: "off" })}</div>
             <div className="field">

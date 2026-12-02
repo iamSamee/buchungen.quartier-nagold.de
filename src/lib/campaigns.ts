@@ -12,8 +12,10 @@ import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { db, transaction } from "./db";
 import { todayIso } from "./dates";
-import { appUrl, esc, guestMailHtml, reviewText, sendMail } from "./mail";
+import { appUrl, esc, guestMailHtml, reviewText, sendMail, type MailCta } from "./mail";
 import { getSetting, googleReviewUrl, setSetting } from "./repo";
+import { listContacts } from "./contacts";
+import { greeting } from "./types";
 
 type Row = Record<string, unknown>;
 const s = (v: unknown) => (v == null ? "" : String(v));
@@ -54,14 +56,60 @@ export const listOptOuts = () =>
   (db().prepare("SELECT * FROM email_optouts ORDER BY at DESC").all() as Row[]).map((r) => ({ email: s(r.email), at: s(r.at), source: s(r.source) }));
 
 // --- Recipients -----------------------------------------------------------------------------
-export type Recipient = { email: string; firstName: string; name: string; stays: number; lastDeparture: string };
+export type Recipient = {
+  email: string;
+  firstName: string;
+  name: string;
+  greeting: string;
+  stays: number;
+  lastDeparture: string;
+  imported: boolean; // only from the imported guest list, no booking in the app
+};
 
-/** One entry per email address from confirmed bookings; unsubscribed addresses are left out. */
+/**
+ * One entry per email address: guests of confirmed bookings plus the imported guest list
+ * (imported contacts count as former guests). Unsubscribed addresses are left out.
+ */
 export function listRecipients(onlyPast: boolean): Recipient[] {
+  const fromBookings = bookingRecipients(onlyPast);
+  const known = new Map(fromBookings.map((r) => [r.email, r]));
+  const optedOut = new Set(listOptOuts().map((o) => o.email.toLowerCase()));
+  const imported: Recipient[] = [];
+  for (const c of listContacts()) {
+    const email = c.email.toLowerCase();
+    if (optedOut.has(email)) continue;
+    const existing = known.get(email);
+    if (existing) {
+      // Booking data wins; the list may still know the salutation.
+      if (existing.greeting.startsWith("Guten Tag") && c.salutation && existing.salutation === "") {
+        existing.greeting = greeting({ salutation: c.salutation, firstName: existing.firstName, lastName: existing.lastName || c.lastName });
+      }
+      continue;
+    }
+    const person = `${c.firstName} ${c.lastName}`.trim();
+    imported.push({
+      email,
+      firstName: c.firstName,
+      name: person + (c.company ? (person ? ` (${c.company})` : c.company) : ""),
+      greeting: greeting(c),
+      stays: 0,
+      lastDeparture: "",
+      imported: true,
+    });
+  }
+  const strip = (r: (typeof fromBookings)[number]): Recipient => ({
+    email: r.email, firstName: r.firstName, name: r.name, greeting: r.greeting, stays: r.stays, lastDeparture: r.lastDeparture, imported: false,
+  });
+  return [...fromBookings.map(strip), ...imported];
+}
+
+function bookingRecipients(onlyPast: boolean) {
   const rows = db()
     .prepare(
       `SELECT lower(trim(email)) AS email, COUNT(*) AS stays, MAX(departure) AS last_departure,
               (SELECT first_name FROM bookings b2 WHERE lower(trim(b2.email)) = lower(trim(b.email)) ORDER BY departure DESC LIMIT 1) AS first_name,
+              (SELECT last_name FROM bookings b4 WHERE lower(trim(b4.email)) = lower(trim(b.email)) ORDER BY departure DESC LIMIT 1) AS last_name,
+              (SELECT salutation FROM bookings b5 WHERE lower(trim(b5.email)) = lower(trim(b.email)) ORDER BY departure DESC LIMIT 1) AS salutation,
               (SELECT trim(first_name || ' ' || last_name) || CASE WHEN company != '' THEN ' (' || company || ')' ELSE '' END
                  FROM bookings b3 WHERE lower(trim(b3.email)) = lower(trim(b.email)) ORDER BY departure DESC LIMIT 1) AS name
        FROM bookings b
@@ -72,27 +120,41 @@ export function listRecipients(onlyPast: boolean): Recipient[] {
        ORDER BY last_departure DESC`,
     )
     .all(...(onlyPast ? [todayIso()] : [])) as Row[];
-  return rows.map((r) => ({ email: s(r.email), firstName: s(r.first_name), name: s(r.name).trim(), stays: n(r.stays), lastDeparture: s(r.last_departure) }));
+  return rows.map((r) => ({
+    email: s(r.email), firstName: s(r.first_name), lastName: s(r.last_name), salutation: s(r.salutation), name: s(r.name).trim(),
+    greeting: greeting({ salutation: s(r.salutation), firstName: s(r.first_name), lastName: s(r.last_name) }),
+    stays: n(r.stays), lastDeparture: s(r.last_departure), imported: false,
+  }));
 }
 
 // --- Composing ----------------------------------------------------------------------------------
-/** Replaces {vorname} and {name}; the greeting falls back gracefully if a name is missing. */
-export function personalize(body: string, r: { firstName: string; name: string }) {
+/**
+ * Replaces {anrede} (whole greeting, e.g. "Sehr geehrte Frau Muster"), {vorname} and {name};
+ * the greeting falls back gracefully if a name is missing.
+ */
+export type Personal = { firstName: string; name: string; greeting?: string };
+export function personalize(body: string, r: Personal) {
   return body
+    .replace(/\{anrede\}/gi, r.greeting || (r.name ? `Guten Tag ${r.name}` : "Guten Tag"))
     .replace(/\{vorname\}/gi, r.firstName || "")
     .replace(/\{name\}/gi, r.name || r.firstName || "")
     .replace(/(Hallo|Guten Tag|Liebe[r]?) +,/g, "$1,");
 }
 
-export function campaignMail(subject: string, body: string, to: { email: string; firstName: string; name: string }) {
+/** Default button of promotional emails: the inquiry form on the website. */
+export const DEFAULT_CTA: MailCta = { label: "Jetzt anfragen", url: "https://www.quartier-nagold.de/#anfrage" };
+
+/** `heading` is shown above the text (the subject without a "[Test]" prefix). */
+export function campaignMail(subject: string, body: string, to: Personal & { email: string }, cta: MailCta | null = null, heading = subject) {
   const text = personalize(body, to);
   const link = unsubscribeUrl(to.email);
   const footer = `Sie erhalten diese E-Mail, weil Sie bei uns zu Gast waren. Keine weiteren E-Mails dieser Art erhalten? <a href="${esc(link)}" style="color:#667085">Hier abmelden</a>.`;
   return {
     to: to.email,
     subject,
-    text: `${text}${reviewText(googleReviewUrl())}\n\n--\nSie erhalten diese E-Mail, weil Sie bei uns zu Gast waren. Abmelden: ${link}`,
-    html: guestMailHtml(text, footer, googleReviewUrl()),
+    text: `${text}${cta ? `\n\n${cta.label}: ${cta.url}` : reviewText(googleReviewUrl())}\n\n--\nSie erhalten diese E-Mail, weil Sie bei uns zu Gast waren. Abmelden: ${link}`,
+    // With a button the email stays simple (logo, heading, text, button); without one (e.g. the review request) the Google button is shown.
+    html: guestMailHtml(text, { heading, cta, reviewUrl: cta ? "" : googleReviewUrl(), footerHtml: footer }),
     logo: true,
     headers: { "List-Unsubscribe": `<${unsubscribeUrl(to.email, true)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
   };
@@ -101,12 +163,15 @@ export function campaignMail(subject: string, body: string, to: { email: string;
 // --- Campaigns ----------------------------------------------------------------------------------
 export type Campaign = { id: number; subject: string; body: string; status: string; createdAt: string; createdBy: string; total: number; sent: number; failed: number; pending: number };
 
-export function createCampaign(subject: string, body: string, createdBy: string, recipients: Recipient[]): number {
+export function createCampaign(subject: string, body: string, createdBy: string, recipients: Recipient[], cta: MailCta | null): number {
   const d = db();
   return transaction(d, () => {
-    const id = Number(d.prepare("INSERT INTO campaigns (subject, body, created_at, created_by) VALUES (?, ?, ?, ?)").run(subject, body, new Date().toISOString(), createdBy).lastInsertRowid);
-    const ins = d.prepare("INSERT INTO campaign_recipients (campaign_id, email, first_name, name) VALUES (?, ?, ?, ?)");
-    for (const r of recipients) ins.run(id, r.email, r.firstName, r.name);
+    const id = Number(
+      d.prepare("INSERT INTO campaigns (subject, body, cta_label, cta_url, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(subject, body, cta?.label ?? "", cta?.url ?? "", new Date().toISOString(), createdBy).lastInsertRowid,
+    );
+    const ins = d.prepare("INSERT INTO campaign_recipients (campaign_id, email, first_name, name, greeting) VALUES (?, ?, ?, ?, ?)");
+    for (const r of recipients) ins.run(id, r.email, r.firstName, r.name, r.greeting);
     return id;
   });
 }
@@ -146,7 +211,7 @@ export function kickCampaigns() {
       for (;;) {
         const r = db()
           .prepare(
-            `SELECT r.*, c.subject, c.body FROM campaign_recipients r JOIN campaigns c ON c.id = r.campaign_id
+            `SELECT r.*, c.subject, c.body, c.cta_label, c.cta_url FROM campaign_recipients r JOIN campaigns c ON c.id = r.campaign_id
              WHERE r.status = 'pending' AND c.status = 'sending' ORDER BY r.id LIMIT 1`,
           )
           .get() as Row | undefined;
@@ -157,7 +222,8 @@ export function kickCampaigns() {
           continue;
         }
         try {
-          await sendMail(campaignMail(s(r.subject), s(r.body), { email: s(r.email), firstName: s(r.first_name), name: s(r.name) }));
+          await sendMail(campaignMail(s(r.subject), s(r.body), { email: s(r.email), firstName: s(r.first_name), name: s(r.name), greeting: s(r.greeting) },
+            s(r.cta_label) && s(r.cta_url) ? { label: s(r.cta_label), url: s(r.cta_url) } : null));
           db().prepare("UPDATE campaign_recipients SET status = 'sent', sent_at = ? WHERE id = ?").run(new Date().toISOString(), id);
         } catch (err) {
           db().prepare("UPDATE campaign_recipients SET status = 'failed', error = ? WHERE id = ?").run(String((err as Error).message ?? err).slice(0, 300), id);

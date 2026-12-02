@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { db, transaction } from "./db";
 import { overlaps, todayIso } from "./dates";
 import { calculateQuote } from "./pricing";
-import type { Apartment, Block, Booking, BookingEvent, BookingExtra, BookingStatus, Extra, Rate, Season } from "./types";
+import { normalizeSalutation, type Apartment, type Block, type Booking, type BookingEvent, type BookingExtra, type BookingStatus, type Extra, type Rate, type Season } from "./types";
 
 type Row = Record<string, unknown>;
 const all = (sql: string, ...p: (string | number | null)[]) => db().prepare(sql).all(...p) as Row[];
@@ -40,12 +40,14 @@ const toBookingExtra = (r: Row): BookingExtra => ({
 export type BookingRow = Omit<Booking, "extras"> & { totalCents: number };
 const toBookingRow = (r: Row): BookingRow => ({
   id: n(r.id), ref: s(r.ref), status: s(r.status) as BookingStatus, apartmentId: r.apartment_id == null ? null : n(r.apartment_id),
-  arrival: s(r.arrival), departure: s(r.departure), guests: n(r.guests), firstName: s(r.first_name), lastName: s(r.last_name),
+  arrival: s(r.arrival), departure: s(r.departure), guests: n(r.guests), salutation: normalizeSalutation(r.salutation), firstName: s(r.first_name), lastName: s(r.last_name),
   company: s(r.company), email: s(r.email), phone: s(r.phone), message: s(r.message), source: s(r.source),
   inquiryType: s(r.inquiry_type), priceOverrideCents: r.price_override_cents == null ? null : n(r.price_override_cents),
   totalCents: n(r.total_cents), depositCents: n(r.deposit_cents), paymentStatus: s(r.payment_status) as Booking["paymentStatus"],
   paidCents: n(r.paid_cents), notes: s(r.notes), billingAddress: s(r.billing_address), vatId: s(r.vat_id), accessCodes: s(r.access_codes),
-  confirmationSentAt: r.confirmation_sent_at == null ? null : s(r.confirmation_sent_at), createdAt: s(r.created_at), updatedAt: s(r.updated_at),
+  confirmationSentAt: r.confirmation_sent_at == null ? null : s(r.confirmation_sent_at),
+  cleaningNotifiedAt: r.cleaning_notified_at == null ? null : s(r.cleaning_notified_at),
+  cleaningDoneAt: r.cleaning_done_at == null ? null : s(r.cleaning_done_at), createdAt: s(r.created_at), updatedAt: s(r.updated_at),
 });
 
 // --- Reading ----------------------------------------------------------------------
@@ -141,7 +143,7 @@ export const guestName = (b: Pick<Booking, "firstName" | "lastName" | "company">
   `${b.firstName} ${b.lastName}`.trim() || b.company || "Ohne Namen";
 
 // --- Writing ----------------------------------------------------------------------
-export type BookingInput = Omit<Booking, "id" | "ref" | "confirmationSentAt" | "createdAt" | "updatedAt">;
+export type BookingInput = Omit<Booking, "id" | "ref" | "confirmationSentAt" | "cleaningNotifiedAt" | "cleaningDoneAt" | "createdAt" | "updatedAt">;
 
 function newRef(): string {
   const year = todayIso().slice(2, 4);
@@ -172,11 +174,11 @@ export function createBooking(input: BookingInput, eventText = "Buchung angelegt
     const res = run(
       `INSERT INTO bookings (ref, status, apartment_id, arrival, departure, guests, first_name, last_name, company, email, phone, message,
         source, inquiry_type, price_override_cents, total_cents, deposit_cents, payment_status, paid_cents, notes, billing_address, vat_id, access_codes,
-        created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        salutation, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       newRef(), input.status, input.apartmentId, input.arrival, input.departure, input.guests, input.firstName, input.lastName,
       input.company, input.email, input.phone, input.message, input.source, input.inquiryType, input.priceOverrideCents,
-      computeTotal(input), input.depositCents, input.paymentStatus, input.paidCents, input.notes, input.billingAddress, input.vatId, input.accessCodes, now, now,
+      computeTotal(input), input.depositCents, input.paymentStatus, input.paidCents, input.notes, input.billingAddress, input.vatId, input.accessCodes, input.salutation, now, now,
     );
     const id = Number(res.lastInsertRowid);
     writeExtras(id, input.extras);
@@ -191,11 +193,11 @@ export function updateBooking(id: number, input: BookingInput, eventText = "Buch
     run(
       `UPDATE bookings SET status = ?, apartment_id = ?, arrival = ?, departure = ?, guests = ?, first_name = ?, last_name = ?, company = ?,
         email = ?, phone = ?, message = ?, source = ?, inquiry_type = ?, price_override_cents = ?, total_cents = ?, deposit_cents = ?,
-        payment_status = ?, paid_cents = ?, notes = ?, billing_address = ?, vat_id = ?, access_codes = ?, updated_at = ? WHERE id = ?`,
+        payment_status = ?, paid_cents = ?, notes = ?, billing_address = ?, vat_id = ?, access_codes = ?, salutation = ?, updated_at = ? WHERE id = ?`,
       input.status, input.apartmentId, input.arrival, input.departure, input.guests, input.firstName, input.lastName, input.company,
       input.email, input.phone, input.message, input.source, input.inquiryType, input.priceOverrideCents, computeTotal(input),
       input.depositCents, input.paymentStatus, input.paidCents, input.notes, input.billingAddress, input.vatId, input.accessCodes,
-      new Date().toISOString(), id,
+      input.salutation, new Date().toISOString(), id,
     );
     writeExtras(id, input.extras);
     addEvent(id, eventText);

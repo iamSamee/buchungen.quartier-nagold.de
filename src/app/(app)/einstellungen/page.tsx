@@ -3,7 +3,9 @@ import { listUsers, MIN_PASSWORD, requireAuth } from "@/lib/auth";
 import { Icon } from "@/components/Icons";
 import { centsToInput } from "@/lib/pricing";
 import { getSetting, googleReviewUrl } from "@/lib/repo";
-import { changePasswordAction, deleteGuestFolderAction, logout, saveInvoiceSettingsAction, saveSettingsAction, uploadGuestFolderAction } from "@/app/actions";
+import { changePasswordAction, deleteGuestFolderAction, logout, saveInvoiceSettingsAction, saveCleaningSettingsAction, saveReviewSettingsAction, saveSettingsAction, uploadGuestFolderAction } from "@/app/actions";
+import { getReviewSettings } from "@/lib/reviews";
+import { getCleaningSettings } from "@/lib/cleaning";
 import { guestFolderInfo } from "@/lib/guestFolder";
 import { formatDateTime } from "@/lib/dates";
 import { getInvoiceSettings, getIssuer, missingIssuerFields } from "@/lib/invoices";
@@ -20,6 +22,8 @@ export default async function SettingsPage() {
   const inv = getInvoiceSettings();
   const missing = missingIssuerFields(issuer);
   const folder = guestFolderInfo();
+  const review = getReviewSettings();
+  const clean = getCleaningSettings();
   return (
     <>
       <PageHead title="Einstellungen" />
@@ -27,7 +31,7 @@ export default async function SettingsPage() {
         <section className="card">
           <div className="card-head"><h2>Verwaltung</h2></div>
           <div className="list">
-            <Link href="/verfuegbarkeit" className="list-item"><Icon name="lock" /> <span style={{ flex: 1 }}>Verfügbarkeit & Sperrzeiten</span><Icon name="right" /></Link>
+            <Link href="/verfuegbarkeit" className="list-item"><Icon name="lock" /> <span style={{ flex: 1 }}>Freie Quartiere & Sperrzeiten</span><Icon name="right" /></Link>
             <Link href="/preise" className="list-item"><Icon name="tag" /> <span style={{ flex: 1 }}>Preise, Quartiere & Zusatzleistungen</span><Icon name="right" /></Link>
             <Link href="/rechnungen" className="list-item"><Icon name="file" /> <span style={{ flex: 1 }}>Rechnungen</span><Icon name="right" /></Link>
             <Link href="/werbung" className="list-item"><Icon name="send" /> <span style={{ flex: 1 }}>Werbemails an ehemalige Gäste</span><Icon name="right" /></Link>
@@ -46,10 +50,56 @@ export default async function SettingsPage() {
                 <label htmlFor="s-review">Google-Bewertungslink</label>
                 <input id="s-review" name="googleReviewUrl" type="url" className="input" defaultValue={googleReviewUrl()} placeholder="https://…" />
                 <span className="muted small">
-                  Erscheint als Button „Jetzt auf Google bewerten“ in Rechnungs- und Werbemails. Leer lassen, um ihn auszublenden.{" "}
+                  Erscheint als Button „Jetzt auf Google bewerten“ in Rechnungsmails und in der Bewertungsanfrage nach Abreise. Leer lassen, um ihn auszublenden.{" "}
                   {googleReviewUrl() && <a href={googleReviewUrl()} target="_blank" rel="noopener noreferrer">Link testen</a>}
                 </span>
               </div>
+              <div><button className="btn btn-primary">Speichern</button></div>
+            </ActionForm>
+          </div>
+        </section>
+
+        <section className="card" id="bewertung" style={{ gridColumn: "1 / -1" }}>
+          <div className="card-head"><h2>Bewertungsanfrage nach Abreise</h2><span className="muted small">automatisch am Tag nach der Abreise, ab 10 Uhr</span></div>
+          <div className="card-body">
+            <ActionForm action={saveReviewSettingsAction}>
+              <label className="check"><input type="checkbox" name="enabled" defaultChecked={review.enabled} /> Gäste automatisch um eine Google-Bewertung bitten</label>
+              <div className="field"><label htmlFor="rv-subject">Betreff</label><input id="rv-subject" name="subject" className="input" defaultValue={review.subject} maxLength={200} /></div>
+              <div className="field">
+                <label htmlFor="rv-text">Text</label>
+                <textarea id="rv-text" name="text" className="textarea" rows={9} defaultValue={review.text} />
+                <span className="muted small">
+                  <code>{"{anrede}"}</code> wird zu „Sehr geehrte Frau Muster“ (ohne Anrede: „Guten Tag Max Muster“), <code>{"{name}"}</code> und <code>{"{vorname}"}</code> zum Namen des Gastes. Der Button „Jetzt auf Google bewerten“ und ein Abmeldelink kommen automatisch dazu.
+                  Jeder Gast bekommt die Anfrage nur einmal, Gäste, die Werbemails abbestellt haben, gar nicht. Beim Einschalten werden nur Abreisen der letzten 7 Tage berücksichtigt.
+                </span>
+              </div>
+              {!googleReviewUrl() && <p className="alert alert-warning small">Ohne Google-Bewertungslink (oben unter Standardwerte) wird nichts gesendet.</p>}
+              <div><button className="btn btn-primary">Speichern</button></div>
+            </ActionForm>
+          </div>
+        </section>
+
+        <section className="card" id="reinigung" style={{ gridColumn: "1 / -1" }}>
+          <div className="card-head"><h2>Hausmeister & Reinigung</h2><span className="muted small">Auftrag per E-Mail am Abreisetag</span></div>
+          <div className="card-body">
+            <ActionForm action={saveCleaningSettingsAction}>
+              <label className="check"><input type="checkbox" name="enabled" defaultChecked={clean.enabled} /> Am Abreisetag automatisch einen Reinigungsauftrag schicken</label>
+              <div className="form-grid">
+                <div className="field">
+                  <label htmlFor="cl-to">E-Mail-Adressen</label>
+                  <input id="cl-to" name="recipients" className="input" defaultValue={clean.recipients.join(", ")} placeholder="hausmeister@example.com, reinigung@example.com" />
+                  <span className="muted small">Mehrere Adressen mit Komma trennen.</span>
+                </div>
+                <div className="field">
+                  <label htmlFor="cl-hour">Senden ab</label>
+                  <select id="cl-hour" name="fromHour" className="select" defaultValue={clean.fromHour}>
+                    {Array.from({ length: 16 }, (_, i) => i + 5).map((h) => <option key={h} value={h}>{h}:00 Uhr</option>)}
+                  </select>
+                </div>
+              </div>
+              <p className="muted small">
+                Pro abreisendem Quartier eine kurze E-Mail: welches Quartier, Abreise und nächste Anreise. Mit dem Button „Erledigt melden“ bestätigt der Hausmeister ohne Anmeldung, dass gereinigt ist; das steht dann im Verlauf der Buchung.
+              </p>
               <div><button className="btn btn-primary">Speichern</button></div>
             </ActionForm>
           </div>

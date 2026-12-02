@@ -7,7 +7,7 @@ import { getBooking, guestName, listApartments, listEvents, listRates, listSeaso
 import { availabilityFor } from "@/lib/view";
 import { invoicesForBooking } from "@/lib/invoices";
 import { INVOICE_STATUS_LABEL } from "@/lib/types";
-import { addNote, removeBooking, sendConfirmationAction } from "@/app/actions";
+import { addNote, removeBooking, sendCleaningJobAction, sendConfirmationAction } from "@/app/actions";
 import { CODES_TOKEN, confirmationDraft } from "@/lib/confirmation";
 import { guestFolderInfo } from "@/lib/guestFolder";
 import { ApartmentDot, PageHead, PaymentBadge, StatusBadge } from "@/components/ui";
@@ -67,6 +67,26 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
                 <dd>{b.guests}</dd>
                 {b.inquiryType && (<><dt>Art</dt><dd>{TYPE_LABEL[b.inquiryType] ?? b.inquiryType}</dd></>)}
                 {b.source && (<><dt>Quelle</dt><dd>{b.source}</dd></>)}
+                {b.status === "confirmed" && b.apartmentId && (
+                  <>
+                    <dt>Reinigung</dt>
+                    <dd>
+                      {b.cleaningDoneAt ? (
+                        <span style={{ color: "var(--success)", fontWeight: 600 }}>Erledigt · {formatDateTime(b.cleaningDoneAt)}</span>
+                      ) : b.cleaningNotifiedAt ? (
+                        <span>Auftrag gesendet {formatDateTime(b.cleaningNotifiedAt)} · <span className="muted">noch nicht erledigt</span></span>
+                      ) : (
+                        <span className="muted">Auftrag geht am Abreisetag raus</span>
+                      )}
+                      {!b.cleaningDoneAt && (
+                        <ActionForm action={sendCleaningJobAction}>
+                          <input type="hidden" name="id" value={b.id} />
+                          <div><button className="btn btn-sm" style={{ marginTop: 6 }}>{b.cleaningNotifiedAt ? "Auftrag erneut senden" : "Reinigungsauftrag jetzt senden"}</button></div>
+                        </ActionForm>
+                      )}
+                    </dd>
+                  </>
+                )}
                 <dt>Zugangscodes</dt>
                 <dd style={{ whiteSpace: "pre-line" }}>{b.accessCodes ? <b>{b.accessCodes}</b> : <span className="muted">Noch nicht eingetragen</span>}</dd>
               </dl>
@@ -123,7 +143,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
             <div className="card-body stack">
               <dl className="dl">
                 <dt>Name</dt>
-                <dd>{`${b.firstName} ${b.lastName}`.trim() || "–"}</dd>
+                <dd>{`${b.salutation} ${b.firstName} ${b.lastName}`.trim() || "–"}</dd>
                 {b.company && (<><dt>Firma</dt><dd>{b.company}</dd></>)}
                 {b.vatId && (<><dt>USt-IdNr.</dt><dd>{b.vatId}</dd></>)}
                 <dt>E-Mail</dt>

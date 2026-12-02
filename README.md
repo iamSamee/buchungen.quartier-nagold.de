@@ -109,6 +109,26 @@ gespeichert und hängt an jeder Bestätigung.
 Die Website macht diesen Aufruf bei jeder Anfrage, sobald dort
 `BOOKING_INTAKE_URL` und `BOOKING_INTAKE_KEY` gesetzt sind (übernimmt das Setup-Skript).
 
+## Automatische E-Mails
+
+Ein Hintergrundjob (`src/instrumentation.ts` → `src/lib/scheduler.ts`) prüft stündlich:
+
+- **Reinigungsauftrag**: am Abreisetag (ab der eingestellten Uhrzeit) eine E-Mail pro
+  Quartier an Hausmeister/Reinigung, mit Button „Erledigt melden“ (öffentliche Seite
+  `/erledigt`, signierter Link, keine Anmeldung). Einstellungen → Hausmeister & Reinigung.
+- **Bewertungsanfrage**: am Tag nach der Abreise ab 10 Uhr, einmal pro Buchung, mit
+  Abmeldelink. Nur Abreisen der letzten 7 Tage. Einstellungen → Bewertungsanfrage.
+
+Beide sind aus, bis sie in den Einstellungen eingeschaltet werden.
+
+## Werbemails
+
+- Gästeliste als CSV importieren (Werbemails → Gästeliste importieren). Spalten werden an
+  der Überschrift erkannt (Anrede, Vorname, Name, E-Mail, Mobil, Firma, Anschrift oder
+  Straße/PLZ/Ort); UTF-8 oder Windows-1252, Trennzeichen `;` `,` oder Tab.
+- Platzhalter `{anrede}` → „Sehr geehrte Frau Muster“ (ohne Anrede: „Guten Tag Max Muster“).
+- Aufbau: Logo oben links, Betreff als Überschrift, Text, Button (Text und Link frei wählbar).
+
 ## Betrieb auf dem Server
 
 Läuft auf demselben VPS wie die Website, als eigener Dienst

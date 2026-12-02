@@ -3,6 +3,30 @@
 export type BookingStatus = "request" | "option" | "confirmed" | "declined" | "cancelled";
 export type PaymentStatus = "open" | "partial" | "paid";
 export type RateUnit = "night" | "month";
+export type Salutation = "" | "Herr" | "Frau";
+export const SALUTATIONS: Salutation[] = ["Herr", "Frau"];
+
+/**
+ * Greeting line for emails: "Sehr geehrte Frau Muster", "Sehr geehrter Herr Muster",
+ * or "Guten Tag Max Muster" / "Guten Tag" when the salutation or name is unknown.
+ */
+export function greeting(p: { salutation?: string; firstName?: string; lastName?: string }): string {
+  const last = (p.lastName ?? "").trim();
+  if ((p.salutation === "Herr" || p.salutation === "Frau") && last) {
+    return `Sehr geehrte${p.salutation === "Herr" ? "r" : ""} ${p.salutation} ${last}`;
+  }
+  const name = `${p.firstName ?? ""} ${last}`.trim();
+  return name ? `Guten Tag ${name}` : "Guten Tag";
+}
+
+/** "Herr", "Hr.", "Mr" → Herr; "Frau", "Fr.", "Ms", "Mrs" → Frau; anything else → "". */
+export function normalizeSalutation(v: unknown): Salutation {
+  const s = String(v ?? "").trim().toLowerCase().replace(/\.$/, "");
+  if (["herr", "hr", "mr", "herrn"].includes(s)) return "Herr";
+  if (["frau", "fr", "ms", "mrs"].includes(s)) return "Frau";
+  return "";
+}
+
 export type ExtraUnit = "once" | "night" | "person" | "person_night" | "use";
 
 export type Apartment = {
@@ -70,6 +94,7 @@ export type Booking = {
   arrival: string;
   departure: string;
   guests: number;
+  salutation: Salutation;
   firstName: string;
   lastName: string;
   company: string;
@@ -89,6 +114,8 @@ export type Booking = {
   /** Door / key box codes, entered by hand for each booking; sent in the booking confirmation. */
   accessCodes: string;
   confirmationSentAt: string | null;
+  cleaningNotifiedAt: string | null;
+  cleaningDoneAt: string | null;
   createdAt: string;
   updatedAt: string;
   extras: BookingExtra[];

@@ -10,7 +10,7 @@ const items = [
   { href: "/buchungen", label: "Buchungen", short: "Buchungen", icon: "list", mobile: true },
   { href: "/rechnungen", label: "Rechnungen", short: "Rechnungen", icon: "file", mobile: false },
   { href: "/werbung", label: "Werbemails", short: "Werbung", icon: "send", mobile: false },
-  { href: "/verfuegbarkeit", label: "Verfügbarkeit", short: "Sperren", icon: "lock", mobile: false },
+  { href: "/verfuegbarkeit", label: "Freie Quartiere", short: "Frei", icon: "lock", mobile: false },
   { href: "/preise", label: "Preise & Extras", short: "Preise", icon: "tag", mobile: false },
   { href: "/einstellungen", label: "Einstellungen", short: "Mehr", icon: "settings", mobile: true },
 ];

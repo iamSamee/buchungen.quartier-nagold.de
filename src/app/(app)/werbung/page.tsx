@@ -1,8 +1,9 @@
 import { requireAuth } from "@/lib/auth";
 import { formatDateTime } from "@/lib/dates";
-import { failedRecipients, kickCampaigns, listCampaigns, listOptOuts, listRecipients } from "@/lib/campaigns";
+import { DEFAULT_CTA, failedRecipients, kickCampaigns, listCampaigns, listOptOuts, listRecipients } from "@/lib/campaigns";
 import { mailConfigured } from "@/lib/mail";
-import { optOutAction, removeOptOutAction, stopCampaignAction } from "@/app/actions";
+import { deleteContactsAction, importContactsAction, optOutAction, removeOptOutAction, stopCampaignAction } from "@/app/actions";
+import { countContacts } from "@/lib/contacts";
 import { CampaignForm } from "@/components/CampaignForm";
 import { ActionForm, ConfirmButton } from "@/components/forms";
 import { PageHead } from "@/components/ui";
@@ -15,10 +16,11 @@ export default async function CampaignsPage() {
   const campaigns = listCampaigns();
   const optouts = listOptOuts();
   const sending = campaigns.some((c) => c.status === "sending");
+  const contactCount = countContacts();
 
   return (
     <>
-      <PageHead title="Werbemails" subtitle="Angebote und Neuigkeiten an Ihre ehemaligen Gäste – mit Logo und Abmeldelink." />
+      <PageHead title="Werbemails" subtitle="Angebote und Neuigkeiten an Ihre ehemaligen Gäste – mit Logo, Button und Abmeldelink." />
 
       <p className="alert alert-info small" style={{ marginBottom: 16 }}>
         <b>Rechtlich wichtig:</b> Werbung per E-Mail an Bestandskunden ist ohne Einwilligung nur erlaubt für eigene, ähnliche Angebote (Unterkünfte),
@@ -29,7 +31,7 @@ export default async function CampaignsPage() {
       {!mailConfigured() ? (
         <p className="alert alert-warning">Der E-Mail-Versand ist auf dem Server noch nicht eingerichtet (SMTP-Zugang fehlt).</p>
       ) : (
-        <CampaignForm past={listRecipients(true)} all={listRecipients(false)} />
+        <CampaignForm past={listRecipients(true)} all={listRecipients(false)} ctaDefault={DEFAULT_CTA} />
       )}
 
       <div className="grid-2" style={{ marginTop: 16 }}>
@@ -72,6 +74,27 @@ export default async function CampaignsPage() {
               })}
             </div>
           )}
+        </section>
+
+        <section className="card" id="gaesteliste">
+          <div className="card-head"><h2>Gästeliste importieren</h2><span className="spacer" /><span className="muted small">{contactCount} Kontakte</span></div>
+          <div className="card-body stack">
+            <p className="muted small">
+              Frühere Gäste aus einer Excel-Liste übernehmen. In Excel: Datei → Speichern unter → „CSV UTF-8“. Erkannte Spalten: Anrede, Vorname, Name, E-Mail, Mobil,
+              Firma, Anschrift (oder Straße, PLZ, Ort). Die erste Zeile muss die Spaltenüberschriften enthalten. Doppelte E-Mail-Adressen werden zusammengeführt, ein erneuter Import aktualisiert die Einträge.
+            </p>
+            <ActionForm action={importContactsAction} resetOnSuccess>
+              <div className="row">
+                <input name="file" type="file" accept=".csv,text/csv" className="input" style={{ flex: 1, width: "auto" }} required aria-label="CSV-Datei" />
+                <button className="btn btn-primary">Importieren</button>
+              </div>
+            </ActionForm>
+            {contactCount > 0 && (
+              <form action={deleteContactsAction}>
+                <ConfirmButton label="Alle importierten Kontakte löschen" confirmLabel={`Wirklich alle ${contactCount} löschen?`} />
+              </form>
+            )}
+          </div>
         </section>
 
         <section className="card">

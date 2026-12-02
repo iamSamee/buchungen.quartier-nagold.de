@@ -12,7 +12,7 @@ import { formatDate, nightsBetween, nightsLabel } from "./dates";
 import { getIssuer } from "./invoices";
 import { formatMoney } from "./pricing";
 import { listApartments } from "./repo";
-import type { Booking } from "./types";
+import { greeting, type Booking } from "./types";
 
 export const CODES_TOKEN = "[Zugangscodes]";
 const CODES_TITLE = "Ihre Zugangscodes";
@@ -23,8 +23,7 @@ export function confirmationDraft(b: B, withGuestFolder: boolean) {
   const issuer = getIssuer();
   const apt = listApartments().find((a) => a.id === b.apartmentId);
   const nights = nightsBetween(b.arrival, b.departure);
-  const name = `${b.firstName} ${b.lastName}`.trim();
-  const hello = name ? `Guten Tag ${name},` : "Guten Tag,";
+  const hello = `${greeting(b)},`;
   const address = issuer.address.split("\n").map((l) => l.trim()).filter(Boolean).join(", ");
 
   const details = [
