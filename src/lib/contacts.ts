@@ -4,6 +4,8 @@
  *
  * - Columns are recognised by their header (Anrede, Vorname, Name/Nachname,
  *   E-Mail, Mobil/Telefon, Firma, Anschrift or Straße/PLZ/Ort), in any order.
+ *   Cells with just "x" or "-" count as empty; "Frau Mojca" as first name gives
+ *   salutation Frau and first name Mojca.
  * - Separator ; , or tab; UTF-8 or Windows-1252 (what German Excel writes).
  * - One entry per email address: importing again updates the entry and only
  *   overwrites fields that are filled in the file.
@@ -84,7 +86,7 @@ const HEADERS: Record<string, Field> = {
   nachname: "lastName", familienname: "lastName", lastname: "lastName", surname: "lastName",
   name: "fullName", fullname: "fullName", gast: "fullName", kunde: "fullName",
   email: "email", emailadresse: "email", mail: "email", mailadresse: "email",
-  mobil: "mobile", mobilnummer: "mobile", mobiltelefon: "mobile", handy: "mobile", handynummer: "mobile", telefon: "mobile", telefonnummer: "mobile", tel: "mobile", phone: "mobile",
+  mobil: "mobile", mobile: "mobile", mobilnummer: "mobile", mobiltelefon: "mobile", handy: "mobile", handynummer: "mobile", telefon: "mobile", telefonnummer: "mobile", tel: "mobile", phone: "mobile",
   firma: "company", unternehmen: "company", company: "company", organisation: "company",
   anschrift: "address", adresse: "address", address: "address",
   strasse: "street", strassehausnummer: "street", street: "street",
@@ -128,11 +130,18 @@ export function importContactsCsv(bytes: Buffer): ImportResult {
       const v: Partial<Record<Field, string>> = {};
       columns.forEach((f, i) => {
         const val = (cells[i] ?? "").trim();
-        if (f && val && !v[f]) v[f] = val;
+        // "x", "-" or "/" mark an empty cell in hand-kept lists.
+        if (f && val && !/^(x|-|–|\/)$/i.test(val) && !v[f]) v[f] = val;
       });
       const email = (v.email ?? "").toLowerCase().replace(/^mailto:/, "");
       if (!validEmail(email)) { result.skipped++; continue; }
+      // "Frau Mojca" / "Herr" in the first name column: take the salutation from there.
       let first = v.firstName ?? "";
+      const lead = /^(Herr|Herrn|Frau|Hr\.|Fr\.)(\s+|$)/i.exec(first);
+      if (lead) {
+        v.salutation ||= lead[1];
+        first = first.slice(lead[0].length).trim();
+      }
       let last = v.lastName ?? "";
       if (v.fullName) {
         if (hasFirst || last) last ||= v.fullName;
