@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireAuth } from "@/lib/auth";
+import { requirePage } from "@/lib/auth";
 import { addDays, formatDate, isIsoDate, nightsBetween, nightsLabel, todayIso } from "@/lib/dates";
 import { availabilityFor } from "@/lib/view";
 import { listApartments, listBlocks } from "@/lib/repo";
@@ -39,7 +39,7 @@ function BlockTable({ rows, aptById }: { rows: Block[]; aptById: Map<number, Apa
 type Search = { von?: string; bis?: string; personen?: string };
 
 export default async function AvailabilityPage({ searchParams }: { searchParams: Promise<Search> }) {
-  await requireAuth();
+  await requirePage("verfuegbarkeit");
   const sp = await searchParams;
   const today = todayIso();
   const apartments = listApartments();

@@ -24,7 +24,16 @@ schickt einen Link (60 Minuten gültig, nur einmal nutzbar) über den SMTP-Zugan
 der Website. Unter Einstellungen kann jeder sein Passwort ändern; dabei werden
 andere Geräte abgemeldet.
 
-Benutzer werden per Befehl verwaltet:
+**Benutzer & Rechte** (Einstellungen, nur für Administratoren): Benutzer anlegen,
+Rolle wählen, Seiten freigeben, löschen. Neue Benutzer bekommen eine E-Mail mit
+einem Link (7 Tage gültig), um ihr Passwort selbst festzulegen.
+
+- **Administrator**: alles, auch löschen und Benutzer verwalten.
+- **Mitarbeiter**: nur die freigegebenen Seiten (z. B. Anfragen, Buchungen,
+  Kalender); kann nichts löschen. „Mein Konto“ (Passwort ändern) hat jeder.
+
+Es bleibt immer mindestens ein Administrator. Bestehende Benutzer wurden beim
+Update zu Administratoren. Notfalls geht es auch per Befehl:
 
 ```bash
 # auf dem Server
@@ -45,8 +54,8 @@ npm run user -- add name@example.com "Vorname Nachname"
 | --- | --- |
 | Übersicht | Offene Anfragen, Belegung heute, Auslastung und Umsatz des Monats, An-/Abreisen der nächsten 14 Tage |
 | Kalender | Monatsansicht je Quartier, Anfragen in eigener Zeile, Klick auf freien Tag legt Buchung an |
-| Anfragen | Posteingang mit Verfügbarkeit je Quartier: bestätigen, reservieren oder ablehnen |
-| Buchungen | Kommend / aktuell / vergangen / storniert, Suche, Detailseite mit Verlauf und Notizen |
+| Anfragen | Board (Neu / Angebot gesendet / Angenommen) oder Liste mit Verfügbarkeit je Quartier: Angebot senden, bestätigen, reservieren oder ablehnen |
+| Buchungen | Kommend / aktuell / vergangen / storniert, Suche, Detailseite mit Verlauf und Notizen. Offene Anfragen erscheinen hier erst nach der Bestätigung |
 | Verfügbarkeit | Zeiträume sperren (Renovierung, Eigennutzung, Buchungen über andere Portale) |
 | Preise & Extras | Quartiere, Preisstaffeln nach Aufenthaltsdauer (Nacht/Monat, pro Person oder pauschal), Saisonpreise, Zusatzleistungen |
 
@@ -97,6 +106,35 @@ curl -X POST https://<buchungs-domain>/api/anfragen \
 Antwort: `201 {"success":true,"id":…}`. Ohne gültigen Schlüssel `401`.
 E-Mail und Telefon sind Pflicht, sonst `422 {"error":"missing_contact"}`.
 Optional: `"vatId"` (USt-IdNr. bei Firmenbuchungen, erscheint auf der Rechnung).
+
+## Angebote
+
+Ablauf: Anfrage → Quartier wählen, bei Bedarf Preis oder Zusatzleistungen
+anpassen → **Angebot senden** (auf der Anfragen-Liste, der Buchungsseite oder
+beim Bearbeiten „Speichern & Angebot senden“). Der Gast bekommt eine E-Mail ohne
+PDF mit Quartier, Zeitraum, Preisübersicht und zwei Buttons: **Angebot annehmen**
+und **Ablehnen**. Die Buttons öffnen eine Seite (`/angebot`, signierter Link,
+ohne Login), auf der der Gast noch einmal tippt – Link-Scanner in Mailprogrammen
+lösen so nichts aus.
+
+- **Angenommen**: Ist das Quartier noch frei und die Anfrage seit dem Angebot
+  unverändert, wird die Buchung sofort bestätigt. Sonst landet sie unter
+  „Angenommen“ zum Prüfen. Danach Zugangscodes eintragen und die
+  Buchungsbestätigung senden.
+- **Abgelehnt**: Die Anfrage wird geschlossen.
+- In beiden Fällen geht eine kurze E-Mail an die Adresse aus den Rechnungsdaten.
+
+Ein offenes Angebot blockiert das Quartier nicht (wer zuerst annimmt, bekommt
+es); die Auswahl zeigt „angeboten an …“. Erneut senden fragt vorher nach und
+macht die Buttons der alten E-Mail ungültig. Vorlage (Betreff, Text,
+Gültigkeit in Tagen, Standard 7) unter Einstellungen → Angebote.
+
+## Löschen
+
+Nur Administratoren. Anfragen und Buchungen einzeln (Buchungsseite) oder
+mehrere auf einmal (Häkchen in der Buchungsliste bzw. Anfragen → Liste).
+Außerdem einzelne Kontakte der Gästeliste, alte Werbemails und Testrechnungen.
+Echte Rechnungen werden storniert, nicht gelöscht (GoBD).
 
 ## Buchungsbestätigung
 

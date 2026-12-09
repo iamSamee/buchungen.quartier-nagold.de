@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAuth } from "@/lib/auth";
+import { requirePage } from "@/lib/auth";
+import { isAdmin } from "@/lib/permissions";
+import { deleteInvoiceAction } from "@/app/actions";
+import { ConfirmButton } from "@/components/forms";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { getInvoice, invoiceEmail, invoiceTotals, missingIssuerFields } from "@/lib/invoices";
 import { mailConfigured } from "@/lib/mail";
@@ -15,7 +18,7 @@ export const metadata = { title: "Rechnung" };
 const BADGE = { issued: "badge-open", paid: "badge-paid", cancelled: "badge-cancelled" } as const;
 
 export default async function InvoicePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ neu?: string }> }) {
-  await requireAuth();
+  const user = await requirePage("rechnungen");
   const inv = getInvoice(Number((await params).id));
   if (!inv) notFound();
   const created = (await searchParams).neu;
@@ -125,6 +128,18 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
               {inv.status === "cancelled" && booking && <Link href={`/buchungen/${booking.id}/rechnung`} className="btn btn-sm">Neue Rechnung erstellen</Link>}
             </div>
           </section>
+          {isAdmin(user) && (
+            <section className="card">
+              <div className="card-head"><h2>Löschen</h2></div>
+              <div className="card-body stack">
+                <p className="muted small">Nur für Testrechnungen vor dem Start. Echte Rechnungen müssen aufbewahrt werden (GoBD) und werden stattdessen storniert.</p>
+                <form action={deleteInvoiceAction}>
+                  <input type="hidden" name="id" value={inv.id} />
+                  <ConfirmButton label="Testrechnung löschen" confirmLabel="Klicken zum endgültigen Löschen" />
+                </form>
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </>

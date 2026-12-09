@@ -116,10 +116,38 @@ export type Booking = {
   confirmationSentAt: string | null;
   cleaningNotifiedAt: string | null;
   cleaningDoneAt: string | null;
+  /** Offer sent to the guest (email with accept / decline buttons). */
+  offerSentAt: string | null;
+  offer: OfferSnapshot | null;
+  offerResponse: OfferResponse;
+  offerRespondedAt: string | null;
   createdAt: string;
   updatedAt: string;
   extras: BookingExtra[];
 };
+
+/** The guest's answer to an offer. */
+export type OfferResponse = "" | "accepted" | "declined";
+
+/** What the guest was offered, stored when the offer is sent (the booking may change later). */
+export type OfferSnapshot = {
+  apartmentId: number;
+  apartment: string;
+  arrival: string;
+  departure: string;
+  guests: number;
+  lines: { label: string; cents: number }[];
+  totalCents: number;
+  depositCents: number;
+  validUntil: string; // ISO date, last day the offer can be accepted
+};
+
+/** Where a request stands; used for the columns on the Anfragen page. */
+export type RequestStage = "new" | "offered" | "accepted";
+export function requestStage(b: Pick<Booking, "offerSentAt" | "offerResponse">): RequestStage {
+  if (b.offerResponse === "accepted") return "accepted";
+  return b.offerSentAt ? "offered" : "new";
+}
 
 export type BookingEvent = { id: number; bookingId: number; at: string; text: string };
 

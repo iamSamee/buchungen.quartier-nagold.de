@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireAuth } from "@/lib/auth";
+import { requirePage } from "@/lib/auth";
 import { draftFromBooking, getIssuer, missingIssuerFields } from "@/lib/invoices";
 import { getBooking, guestName } from "@/lib/repo";
 import { InvoiceForm } from "@/components/InvoiceForm";
@@ -8,7 +8,7 @@ import { PageHead } from "@/components/ui";
 export const metadata = { title: "Rechnung erstellen" };
 
 export default async function NewInvoicePage({ params }: { params: Promise<{ id: string }> }) {
-  await requireAuth();
+  await requirePage("rechnungen");
   const id = Number((await params).id);
   const booking = getBooking(id);
   const draft = draftFromBooking(id);

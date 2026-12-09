@@ -35,6 +35,7 @@ const toContact = (r: Row): Contact => ({
 
 export const listContacts = () => (db().prepare("SELECT * FROM contacts ORDER BY last_name, first_name, email").all() as Row[]).map(toContact);
 export const countContacts = () => Number((db().prepare("SELECT COUNT(*) AS c FROM contacts").get() as Row).c);
+export const deleteContact = (id: number) => db().prepare("DELETE FROM contacts WHERE id = ?").run(id);
 export const deleteAllContacts = () => db().prepare("DELETE FROM contacts").run();
 
 // --- CSV ------------------------------------------------------------------------------------

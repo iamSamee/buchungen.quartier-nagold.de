@@ -67,11 +67,23 @@ export async function sendMail(msg: MailMessage): Promise<void> {
  * `body` is plain text and gets escaped. A paragraph that is exactly a key of
  * `boxes` (e.g. "[Zugangscodes]") is replaced by a highlighted box.
  */
-export type MailBox = { title: string; text: string };
+export type MailBoxRow = { label: string; value: string; strong?: boolean };
+/** A highlighted box: either a text (e.g. access codes, monospace) or label/value rows (e.g. an offer). */
+export type MailBox = { title: string; text?: string; rows?: MailBoxRow[]; note?: string };
 export type MailCta = { label: string; url: string };
-export type GuestMailOptions = { heading?: string; cta?: MailCta | null; reviewUrl?: string; footerHtml?: string; boxes?: Record<string, MailBox> };
+/** Buttons side by side (e.g. accept / decline). `outline` is the quieter second choice. */
+export type MailButton = MailCta & { variant?: "primary" | "success" | "outline" };
+export type GuestMailOptions = {
+  heading?: string;
+  cta?: MailCta | null;
+  buttons?: MailButton[];
+  reviewUrl?: string;
+  footerHtml?: string;
+  boxes?: Record<string, MailBox>;
+};
 export function guestMailHtml(body: string, opts: GuestMailOptions = {}) {
   const { heading = "", cta = null, reviewUrl = "", footerHtml = "", boxes = {} } = opts;
+  const buttons: MailButton[] = opts.buttons?.length ? opts.buttons : cta ? [cta] : [];
   const paragraphs = body
     .replace(/\r\n?/g, "\n")
     .trim()
@@ -87,17 +99,38 @@ export function guestMailHtml(body: string, opts: GuestMailOptions = {}) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border:1px solid #e4e7ec;border-radius:12px">
 <tr><td align="left" style="padding:28px 32px 8px"><img src="cid:${LOGO_CID}" width="110" alt="Quartier Nagold" style="display:block;width:110px;height:auto;border:0"></td></tr>
 ${heading ? `<tr><td style="padding:16px 32px 0"><h1 style="margin:0;font-size:21px;line-height:1.3;font-weight:700;color:#0d2340">${esc(heading)}</h1></td></tr>` : ""}
-<tr><td style="padding:16px 32px ${cta ? "4px" : "20px"};font-size:15px;line-height:1.6">${paragraphs}</td></tr>
-${cta ? `<tr><td align="left" style="padding:8px 32px 28px"><a href="${esc(cta.url)}" style="display:inline-block;background:#0d2340;color:#fff;text-decoration:none;font-weight:600;font-size:15px;padding:13px 24px;border-radius:8px">${esc(cta.label)}</a></td></tr>` : ""}
+<tr><td style="padding:16px 32px ${buttons.length ? "4px" : "20px"};font-size:15px;line-height:1.6">${paragraphs}</td></tr>
+${buttons.length ? `<tr><td align="left" style="padding:8px 32px 28px">${buttons.map(buttonHtml).join("")}</td></tr>` : ""}
 ${reviewUrl ? reviewBlock(reviewUrl) : ""}
 ${footerHtml ? `<tr><td style="padding:16px 32px 24px;border-top:1px solid #e4e7ec;font-size:12px;line-height:1.5;color:#667085">${footerHtml}</td></tr>` : ""}
 </table></td></tr></table></body></html>`;
 }
 
+const BUTTON_STYLE: Record<NonNullable<MailButton["variant"]>, string> = {
+  primary: "background:#0d2340;color:#fff;border:2px solid #0d2340",
+  success: "background:#067647;color:#fff;border:2px solid #067647",
+  outline: "background:#fff;color:#0d2340;border:2px solid #d0d5dd",
+};
+const buttonHtml = (b: MailButton) =>
+  `<a href="${esc(b.url)}" style="display:inline-block;${BUTTON_STYLE[b.variant ?? "primary"]};text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:8px;margin:0 8px 8px 0">${esc(b.label)}</a>`;
+
 function boxHtml(box: MailBox) {
+  if (box.rows) {
+    const rows = box.rows
+      .map((r) => {
+        const w = r.strong ? "font-weight:700;color:#0d2340;font-size:16px;border-top:1px solid #e6dcc8;padding-top:10px" : "color:#344054";
+        return `<tr><td style="padding:4px 12px 4px 0;font-size:14px;${w}">${esc(r.label)}</td><td align="right" style="padding:4px 0;font-size:14px;white-space:nowrap;${w}">${esc(r.value)}</td></tr>`;
+      })
+      .join("");
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 18px;background:#f4f1ea;border:1px solid #e6dcc8;border-radius:10px"><tr><td style="padding:16px 20px">
+<p style="margin:0 0 10px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#8a6d3b">${esc(box.title)}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows}</table>
+${box.note ? `<p style="margin:10px 0 0;font-size:12px;color:#667085">${esc(box.note)}</p>` : ""}
+</td></tr></table>`;
+  }
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 18px;background:#f4f1ea;border:1px solid #e6dcc8;border-radius:10px"><tr><td style="padding:16px 20px">
 <p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#8a6d3b">${esc(box.title)}</p>
-<p style="margin:0;font-size:17px;line-height:1.6;font-weight:600;color:#0d2340;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">${esc(box.text).replace(/\n/g, "<br>")}</p>
+<p style="margin:0;font-size:17px;line-height:1.6;font-weight:600;color:#0d2340;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">${esc(box.text ?? "").replace(/\n/g, "<br>")}</p>
 </td></tr></table>`;
 }
 
@@ -140,4 +173,27 @@ Quartier Nagold · Buchungsverwaltung`;
 <tr><td style="padding:16px 28px 28px;font-size:12px;color:#98a2b3;word-break:break-all">Link funktioniert nicht? Kopieren Sie diese Adresse in den Browser:<br>${esc(link)}</td></tr>
 </table></td></tr></table></body></html>`;
   return { subject: "Neues Passwort für die Buchungsverwaltung", text, html };
+}
+
+/** Invitation for a new user: link to set their own password (7 days). */
+export function inviteEmail(name: string, email: string, link: string) {
+  const hello = name ? `Hallo ${name},` : "Hallo,";
+  const text = `${hello}
+
+für Sie wurde ein Zugang zur Buchungsverwaltung von Quartier Nagold angelegt (Benutzername: ${email}).
+
+Bitte legen Sie über diesen Link Ihr Passwort fest (7 Tage gültig):
+${link}
+
+Danach melden Sie sich unter ${appUrl()} an.
+
+Quartier Nagold · Buchungsverwaltung`;
+  return {
+    subject: "Ihr Zugang zur Buchungsverwaltung Quartier Nagold",
+    text,
+    html: guestMailHtml(`${hello}\n\nfür Sie wurde ein Zugang zur Buchungsverwaltung von Quartier Nagold angelegt (Benutzername: ${email}).\n\nBitte legen Sie über den Button Ihr Passwort fest. Der Link ist 7 Tage gültig.`, {
+      heading: "Ihr Zugang zur Buchungsverwaltung",
+      cta: { label: "Passwort festlegen", url: link },
+    }),
+  };
 }

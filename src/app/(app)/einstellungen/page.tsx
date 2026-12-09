@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { listUsers, MIN_PASSWORD, requireAuth } from "@/lib/auth";
+import { canSee, isAdmin, PAGES, ROLE_LABEL } from "@/lib/permissions";
+import { UserForm } from "@/components/UserForm";
 import { Icon } from "@/components/Icons";
 import { centsToInput } from "@/lib/pricing";
 import { getSetting, googleReviewUrl } from "@/lib/repo";
-import { changePasswordAction, deleteGuestFolderAction, logout, saveInvoiceSettingsAction, saveCleaningSettingsAction, saveReviewSettingsAction, saveSettingsAction, uploadGuestFolderAction } from "@/app/actions";
+import { changePasswordAction, deleteGuestFolderAction, deleteUserAction, resendInviteAction, logout, saveInvoiceSettingsAction, saveCleaningSettingsAction, saveOfferSettingsAction, saveReviewSettingsAction, saveSettingsAction, uploadGuestFolderAction } from "@/app/actions";
 import { getReviewSettings } from "@/lib/reviews";
+import { getOfferSettings, OFFER_TOKEN } from "@/lib/offers";
 import { getCleaningSettings } from "@/lib/cleaning";
 import { guestFolderInfo } from "@/lib/guestFolder";
 import { formatDateTime } from "@/lib/dates";
@@ -16,14 +19,54 @@ export const metadata = { title: "Einstellungen" };
 
 export default async function SettingsPage() {
   const user = await requireAuth();
-  const users = listUsers();
+  const admin = isAdmin(user);
+  const users = admin ? listUsers() : [];
   const intakeOn = (process.env.INTAKE_API_KEY ?? "").length >= 16;
   const issuer = getIssuer();
   const inv = getInvoiceSettings();
   const missing = missingIssuerFields(issuer);
   const folder = guestFolderInfo();
   const review = getReviewSettings();
+  const offer = getOfferSettings();
   const clean = getCleaningSettings();
+  const account = (
+    <section className="card">
+      <div className="card-head"><h2>Mein Konto</h2></div>
+      <div className="card-body stack">
+        <p>Angemeldet als <b>{user.email}</b></p>
+        <ActionForm action={changePasswordAction} resetOnSuccess>
+          <div className="field">
+            <label htmlFor="pw-current">Aktuelles Passwort</label>
+            <input id="pw-current" name="current" type="password" className="input" autoComplete="current-password" required />
+          </div>
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="pw-new">Neues Passwort</label>
+              <input id="pw-new" name="password" type="password" className="input" autoComplete="new-password" minLength={MIN_PASSWORD} required />
+            </div>
+            <div className="field">
+              <label htmlFor="pw-repeat">Wiederholen</label>
+              <input id="pw-repeat" name="repeat" type="password" className="input" autoComplete="new-password" minLength={MIN_PASSWORD} required />
+            </div>
+          </div>
+          <div className="row">
+            <button className="btn btn-primary">Passwort ändern</button>
+            <span className="muted small">Mindestens {MIN_PASSWORD} Zeichen. Andere Geräte werden abgemeldet.</span>
+          </div>
+        </ActionForm>
+        <form action={logout}><button className="btn">Abmelden</button></form>
+      </div>
+    </section>
+  );
+  // Staff without access to the settings only manage their own account here.
+  if (!canSee(user, "einstellungen")) {
+    return (
+      <>
+        <PageHead title="Mein Konto" />
+        <div className="grid-2">{account}</div>
+      </>
+    );
+  }
   return (
     <>
       <PageHead title="Einstellungen" />
@@ -52,6 +95,28 @@ export default async function SettingsPage() {
                 <span className="muted small">
                   Erscheint als Button „Jetzt auf Google bewerten“ in Rechnungsmails und in der Bewertungsanfrage nach Abreise. Leer lassen, um ihn auszublenden.{" "}
                   {googleReviewUrl() && <a href={googleReviewUrl()} target="_blank" rel="noopener noreferrer">Link testen</a>}
+                </span>
+              </div>
+              <div><button className="btn btn-primary">Speichern</button></div>
+            </ActionForm>
+          </div>
+        </section>
+
+        <section className="card" id="angebote" style={{ gridColumn: "1 / -1" }}>
+          <div className="card-head"><h2>Angebote</h2><span className="muted small">Vorlage für „Angebot senden“</span></div>
+          <div className="card-body">
+            <ActionForm action={saveOfferSettingsAction}>
+              <div className="form-grid">
+                <div className="field"><label htmlFor="of-subject">Betreff</label><input id="of-subject" name="subject" className="input" defaultValue={offer.subject} maxLength={200} /></div>
+                <div className="field"><label htmlFor="of-days">Gültig (Tage)</label><input id="of-days" name="validDays" type="number" min={1} max={60} className="input" defaultValue={offer.validDays} /></div>
+              </div>
+              <div className="field">
+                <label htmlFor="of-text">Text</label>
+                <textarea id="of-text" name="text" className="textarea" rows={12} defaultValue={offer.text} />
+                <span className="muted small">
+                  <code>{"{anrede}"}</code>, <code>{"{name}"}</code>, <code>{"{vorname}"}</code>, <code>{"{quartier}"}</code>, <code>{"{zeitraum}"}</code> und <code>{"{gueltig_bis}"}</code> werden ersetzt.
+                  Die Zeile <code>{OFFER_TOKEN}</code> wird zur Preisübersicht. Ihre Unterschrift (Rechnungsdaten) und die Buttons „Angebot annehmen“ / „Ablehnen“ kommen automatisch dazu.
+                  Der Text kann vor jedem Versand noch angepasst werden.
                 </span>
               </div>
               <div><button className="btn btn-primary">Speichern</button></div>
@@ -155,7 +220,7 @@ export default async function SettingsPage() {
                   Hinterlegt · {Math.max(1, Math.round(folder.size / 1024))} KB · {formatDateTime(folder.updatedAt)}
                 </p>
                 <a href="/einstellungen/gaestemappe" target="_blank" rel="noopener" className="btn btn-sm">Ansehen</a>
-                <form action={deleteGuestFolderAction}><ConfirmButton label="Entfernen" confirmLabel="Wirklich entfernen?" /></form>
+                {admin && <form action={deleteGuestFolderAction}><ConfirmButton label="Entfernen" confirmLabel="Wirklich entfernen?" /></form>}
               </div>
             ) : (
               <p className="alert alert-warning small">Noch keine Gästemappe hinterlegt.</p>
@@ -183,49 +248,50 @@ export default async function SettingsPage() {
           </div>
         </section>
 
-        <section className="card">
-          <div className="card-head"><h2>Mein Konto</h2></div>
-          <div className="card-body stack">
-            <p>Angemeldet als <b>{user.email}</b></p>
-            <ActionForm action={changePasswordAction} resetOnSuccess>
-              <div className="field">
-                <label htmlFor="pw-current">Aktuelles Passwort</label>
-                <input id="pw-current" name="current" type="password" className="input" autoComplete="current-password" required />
-              </div>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="pw-new">Neues Passwort</label>
-                  <input id="pw-new" name="password" type="password" className="input" autoComplete="new-password" minLength={MIN_PASSWORD} required />
-                </div>
-                <div className="field">
-                  <label htmlFor="pw-repeat">Wiederholen</label>
-                  <input id="pw-repeat" name="repeat" type="password" className="input" autoComplete="new-password" minLength={MIN_PASSWORD} required />
-                </div>
-              </div>
-              <div className="row">
-                <button className="btn btn-primary">Passwort ändern</button>
-                <span className="muted small">Mindestens {MIN_PASSWORD} Zeichen. Andere Geräte werden abgemeldet.</span>
-              </div>
-            </ActionForm>
-            <form action={logout}><button className="btn">Abmelden</button></form>
-          </div>
-        </section>
+        {account}
 
-        <section className="card">
-          <div className="card-head"><h2>Benutzer</h2></div>
-          <div className="list">
-            {users.map((u) => (
-              <div key={u.id} className="list-item">
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 600 }}>{u.name || u.email}</div>
-                  {u.name && <div className="muted small">{u.email}</div>}
-                </div>
-                {u.id === user.id && <span className="badge">Sie</span>}
-              </div>
-            ))}
-          </div>
-          <div className="card-body muted small">Neue Benutzer werden auf dem Server angelegt (siehe README, Befehl <code>user.sh add</code>).</div>
-        </section>
+        {admin && (
+          <section className="card" id="benutzer" style={{ gridColumn: "1 / -1" }}>
+            <div className="card-head"><h2>Benutzer & Rechte</h2><span className="muted small">nur für Administratoren</span></div>
+            <div className="list">
+              {users.map((u) => (
+                <details key={u.id} className="list-item" style={{ display: "block" }}>
+                  <summary className="row" style={{ cursor: "pointer" }}>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <b>{u.name || u.email}</b>{u.name && <span className="muted small"> · {u.email}</span>}
+                    </span>
+                    {u.invited && <span className="badge badge-request">eingeladen</span>}
+                    <span className={`badge ${u.role === "admin" ? "badge-confirmed" : "badge-option"}`}>{ROLE_LABEL[u.role]}</span>
+                    {u.id === user.id && <span className="badge">Sie</span>}
+                  </summary>
+                  <div className="stack" style={{ marginTop: 12 }}>
+                    {u.role === "editor" && <p className="muted small">Seiten: {u.pages.map((k) => PAGES.find((p) => p.key === k)?.label).join(", ") || "keine"}</p>}
+                    <UserForm user={u} isSelf={u.id === user.id} />
+                    {u.id !== user.id && (
+                      <div className="row">
+                        {u.invited && (
+                          <ActionForm action={resendInviteAction}>
+                            <input type="hidden" name="id" value={u.id} />
+                            <div><button className="btn btn-sm">Einladung erneut senden</button></div>
+                          </ActionForm>
+                        )}
+                        <form action={deleteUserAction}>
+                          <input type="hidden" name="id" value={u.id} />
+                          <ConfirmButton label="Benutzer löschen" confirmLabel="Wirklich löschen?" />
+                        </form>
+                      </div>
+                    )}
+                  </div>
+                </details>
+              ))}
+            </div>
+            <div className="card-body stack" style={{ borderTop: "1px solid var(--border)" }}>
+              <h3 style={{ margin: 0, fontSize: 15 }}>Neuen Benutzer anlegen</h3>
+              <p className="muted small">Der neue Benutzer bekommt eine E-Mail mit einem Link, um sein Passwort selbst festzulegen (7 Tage gültig).</p>
+              <UserForm />
+            </div>
+          </section>
+        )}
       </div>
     </>
   );

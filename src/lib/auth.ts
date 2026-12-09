@@ -12,13 +12,15 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { db } from "./db";
+import { canSee, canWorkOnBookings, isAdmin, parsePages, type PageKey, type Role } from "./permissions";
 
 export const SESSION_COOKIE = "qnb_session";
 const SESSION_DAYS = 14;
 const RESET_MINUTES = 60;
+const INVITE_MINUTES = 7 * 24 * 60;
 export const MIN_PASSWORD = 10;
 
-export type User = { id: number; email: string; name: string };
+export type User = { id: number; email: string; name: string; role: Role; pages: PageKey[] };
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
@@ -49,18 +51,63 @@ export async function verifyPassword(password: string, stored: string): Promise<
 const DUMMY_HASH = "scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$" + Buffer.alloc(64).toString("base64");
 
 // --- Users ------------------------------------------------------------------------
-type UserRow = { id: number; email: string; name: string; password_hash: string };
+type UserRow = { id: number; email: string; name: string; role: string; pages: string; password_hash: string; created_at: string };
+const toUser = (r: Pick<UserRow, "id" | "email" | "name" | "role" | "pages">): User => ({
+  id: r.id, email: r.email, name: r.name, role: r.role === "editor" ? "editor" : "admin", pages: parsePages(r.pages ?? ""),
+});
 const findByEmail = (email: string) =>
-  db().prepare("SELECT id, email, name, password_hash FROM users WHERE email = ?").get(email.trim().toLowerCase()) as UserRow | undefined;
+  db().prepare("SELECT * FROM users WHERE email = ?").get(email.trim().toLowerCase()) as UserRow | undefined;
 
-export const listUsers = () => db().prepare("SELECT id, email, name, created_at FROM users ORDER BY email").all() as (User & { created_at: string })[];
+/** All users; "invited" = has not set a password yet (invitation not used). */
+export const listUsers = () =>
+  (db().prepare("SELECT * FROM users ORDER BY role, email").all() as UserRow[]).map((r) => ({
+    ...toUser(r), createdAt: r.created_at, invited: r.password_hash.startsWith("invited$"),
+  }));
+export const getUser = (id: number) => {
+  const r = db().prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
+  return r ? toUser(r) : null;
+};
+const countAdmins = () => (db().prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as { n: number }).n;
 
 /** Returns the user if email and password match. */
 export async function checkCredentials(email: string, password: string): Promise<User | null> {
   const row = findByEmail(email);
   const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
-  return row && ok ? { id: row.id, email: row.email, name: row.name } : null;
+  return row && ok ? toUser(row) : null;
 }
+
+export type UserInput = { email: string; name: string; role: Role; pages: PageKey[] };
+
+/** New user without a password; returns an invitation token (valid 7 days) to set their own. */
+export function createUser(u: UserInput): { id: number; token: string } | "exists" {
+  const email = u.email.trim().toLowerCase();
+  if (findByEmail(email)) return "exists";
+  const res = db()
+    .prepare("INSERT INTO users (email, name, role, pages, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(email, u.name.trim(), u.role, u.role === "admin" ? "" : u.pages.join(","), `invited$${token()}`, new Date().toISOString());
+  const id = Number(res.lastInsertRowid);
+  return { id, token: issueResetToken(id, INVITE_MINUTES) };
+}
+
+/** Changes email, name, role and pages. Refuses to take away the last administrator. */
+export function updateUser(id: number, u: UserInput): "ok" | "exists" | "last-admin" {
+  const email = u.email.trim().toLowerCase();
+  const other = findByEmail(email);
+  if (other && other.id !== id) return "exists";
+  if (getUser(id)?.role === "admin" && u.role !== "admin" && countAdmins() <= 1) return "last-admin";
+  db().prepare("UPDATE users SET email = ?, name = ?, role = ?, pages = ? WHERE id = ?")
+    .run(email, u.name.trim(), u.role, u.role === "admin" ? "" : u.pages.join(","), id);
+  return "ok";
+}
+
+export function removeUser(id: number): "ok" | "last-admin" {
+  if (getUser(id)?.role === "admin" && countAdmins() <= 1) return "last-admin";
+  db().prepare("DELETE FROM users WHERE id = ?").run(id);
+  return "ok";
+}
+
+/** A fresh invitation link for a user who has not set a password yet. */
+export const newInvite = (id: number) => issueResetToken(id, INVITE_MINUTES);
 
 export async function changePassword(userId: number, current: string, next: string): Promise<"ok" | "wrong"> {
   const row = db().prepare("SELECT password_hash FROM users WHERE id = ?").get(userId) as { password_hash: string } | undefined;
@@ -102,9 +149,9 @@ export const currentUser = cache(async (): Promise<User | null> => {
   const t = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!t) return null;
   const row = db()
-    .prepare("SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?")
-    .get(sha256(t), new Date().toISOString()) as User | undefined;
-  return row ? { id: row.id, email: row.email, name: row.name } : null;
+    .prepare("SELECT u.id, u.email, u.name, u.role, u.pages FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?")
+    .get(sha256(t), new Date().toISOString()) as UserRow | undefined;
+  return row ? toUser(row) : null;
 });
 
 export const isAuthenticated = async () => (await currentUser()) !== null;
@@ -116,15 +163,38 @@ export async function requireAuth(): Promise<User> {
   return user;
 }
 
+/** Pages: the user must be allowed one of these pages, else "Kein Zugriff". */
+export async function requirePage(...pages: PageKey[]): Promise<User> {
+  const user = await requireAuth();
+  if (!pages.some((p) => canSee(user, p))) redirect("/kein-zugriff");
+  return user;
+}
+/** Booking pages and actions (used for requests as well as bookings). */
+export async function requireBookings(): Promise<User> {
+  const user = await requireAuth();
+  if (!canWorkOnBookings(user)) redirect("/kein-zugriff");
+  return user;
+}
+/** Deleting and user management. */
+export async function requireAdmin(): Promise<User> {
+  const user = await requireAuth();
+  if (!isAdmin(user)) redirect("/kein-zugriff");
+  return user;
+}
+
 // --- Password reset -----------------------------------------------------------------
 /** Creates a reset token for the email, or null if there is no such user. */
 export function createResetToken(email: string): { token: string; user: User } | null {
   const row = findByEmail(email);
   if (!row) return null;
+  return { token: issueResetToken(row.id, RESET_MINUTES), user: toUser(row) };
+}
+
+function issueResetToken(userId: number, minutes: number): string {
   const t = token();
-  db().prepare("DELETE FROM password_resets WHERE user_id = ? OR expires_at < ?").run(row.id, new Date().toISOString());
-  db().prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sha256(t), row.id, inMinutes(RESET_MINUTES));
-  return { token: t, user: { id: row.id, email: row.email, name: row.name } };
+  db().prepare("DELETE FROM password_resets WHERE user_id = ? OR expires_at < ?").run(userId, new Date().toISOString());
+  db().prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sha256(t), userId, inMinutes(minutes));
+  return t;
 }
 
 export function resetTokenValid(t: string): boolean {

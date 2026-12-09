@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth";
+import { requireBookings } from "@/lib/auth";
 import { addDays, isIsoDate } from "@/lib/dates";
 import { getSetting } from "@/lib/repo";
 import { editorData } from "@/lib/view";
@@ -9,7 +9,7 @@ import type { BookingStatus } from "@/lib/types";
 export const metadata = { title: "Neue Buchung" };
 
 export default async function NewBookingPage({ searchParams }: { searchParams: Promise<{ apt?: string; from?: string; to?: string; guests?: string; status?: string }> }) {
-  await requireAuth();
+  await requireBookings();
   const sp = await searchParams;
   const data = editorData();
   const apt = data.apartments.find((a) => a.id === Number(sp.apt));

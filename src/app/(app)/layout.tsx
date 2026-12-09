@@ -8,6 +8,7 @@ import { logout } from "../actions";
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const user = await requireAuth();
   const requests = countRequests();
+  const access = { role: user.role, pages: user.pages };
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -16,7 +17,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <img src="/logo.png" alt="Quartier Nagold" width={160} height={125} />
           <span>Buchungsverwaltung</span>
         </Link>
-        <Nav requests={requests} variant="sidebar" />
+        <Nav requests={requests} variant="sidebar" access={access} />
         <div className="sidebar-foot">
           <div className="small" style={{ color: "#94a3b8", overflow: "hidden", textOverflow: "ellipsis" }} title={user.email}>{user.name || user.email}</div>
           <form action={logout}>
@@ -32,7 +33,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         </Link>
         {children}
       </main>
-      <Nav requests={requests} variant="mobile" />
+      <Nav requests={requests} variant="mobile" access={access} />
     </div>
   );
 }

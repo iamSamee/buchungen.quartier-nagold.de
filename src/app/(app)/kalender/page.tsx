@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
-import { requireAuth } from "@/lib/auth";
+import { requirePage } from "@/lib/auth";
 import { addMonths, firstOfMonth, formatDate, formatMonth, isMonth, monthDays, monthOf, nightsBetween, nightsLabel, todayIso, WEEKDAYS_SHORT, weekday } from "@/lib/dates";
 import { guestName, listApartments, listBlocks, listBookingsInRange, type BookingRow } from "@/lib/repo";
 import { STATUS_LABEL } from "@/lib/types";
@@ -62,7 +62,7 @@ function Row({ label, items, days, monthStart, monthEnd, today, newHref, classNa
 }
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
-  await requireAuth();
+  await requirePage("kalender");
   const today = todayIso();
   const { m } = await searchParams;
   const month = isMonth(m) ? m : monthOf(today);

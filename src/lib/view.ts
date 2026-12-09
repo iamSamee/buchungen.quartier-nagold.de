@@ -1,7 +1,7 @@
 /** View helpers shared by server pages (server only). */
 import "server-only";
 import { addDays, formatDateShort, todayIso } from "./dates";
-import { findConflicts, guestName, listApartments, listBlocks, listBookingsInRange, listExtras, listRates, listSeasons } from "./repo";
+import { findConflicts, guestName, pendingOffers, listApartments, listBlocks, listBookingsInRange, listExtras, listRates, listSeasons } from "./repo";
 import type { AptAvailability } from "@/components/StatusActions";
 import type { Occupied } from "@/components/BookingEditor";
 
@@ -13,6 +13,8 @@ export function availabilityFor(arrival: string, departure: string, ignoreId?: n
     maxGuests: a.maxGuests,
     notes: a.notes,
     busy: findConflicts(a.id, arrival, departure, ignoreId).map((c) => `${c.label} (${formatDateShort(c.start)}–${formatDateShort(c.end)})`),
+    // Open offers do not block the Quartier; whoever accepts first gets it.
+    offered: pendingOffers(a.id, arrival, departure, ignoreId).map((b) => guestName(b)),
   }));
 }
 

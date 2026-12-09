@@ -1,28 +1,37 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAuth } from "@/lib/auth";
+import { requireBookings } from "@/lib/auth";
+import { canSee, isAdmin } from "@/lib/permissions";
 import { formatDate, formatDateTime, nightsBetween, nightsLabel } from "@/lib/dates";
 import { calculateQuote, formatMoney } from "@/lib/pricing";
 import { getBooking, guestName, listApartments, listEvents, listRates, listSeasons } from "@/lib/repo";
 import { availabilityFor } from "@/lib/view";
 import { invoicesForBooking } from "@/lib/invoices";
 import { INVOICE_STATUS_LABEL } from "@/lib/types";
-import { addNote, removeBooking, sendCleaningJobAction, sendConfirmationAction } from "@/app/actions";
+import { addNote, removeBooking, sendCleaningJobAction, sendConfirmationAction, sendOfferAction } from "@/app/actions";
+import { buildOffer, offerBox, offerDraft, OFFER_TOKEN } from "@/lib/offers";
 import { CODES_TOKEN, confirmationDraft } from "@/lib/confirmation";
 import { guestFolderInfo } from "@/lib/guestFolder";
 import { ApartmentDot, PageHead, PaymentBadge, StatusBadge } from "@/components/ui";
 import { StatusActions } from "@/components/StatusActions";
-import { ActionForm, ConfirmButton } from "@/components/forms";
+import { ActionForm, ConfirmButton, ResendGuardButton } from "@/components/forms";
 
 export const metadata = { title: "Buchung" };
 
 const TYPE_LABEL: Record<string, string> = { private: "Privat", company: "Firma", longstay: "Langzeit" };
 
-export default async function BookingPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ gespeichert?: string }> }) {
-  await requireAuth();
+export default async function BookingPage({ params, searchParams }: {
+  params: Promise<{ id: string }>; searchParams: Promise<{ gespeichert?: string; angebot?: string; angebotFehler?: string }>;
+}) {
+  const user = await requireBookings();
+  const invoicesAllowed = canSee(user, "rechnungen");
   const b = getBooking(Number((await params).id));
   if (!b) notFound();
-  const saved = (await searchParams).gespeichert;
+  const sp = await searchParams;
+  const saved = sp.gespeichert;
+  // Offer preview with today's prices for the assigned Quartier (requests only).
+  const offerPreview = b.status === "request" && b.apartmentId ? buildOffer(b, b.apartmentId) : null;
+  const offerText = offerPreview ? offerDraft(b, offerPreview) : null;
   const apt = listApartments().find((a) => a.id === b.apartmentId);
   const nights = nightsBetween(b.arrival, b.departure);
   const quote = calculateQuote({ ...b, rates: listRates(), seasons: listSeasons() });
@@ -46,12 +55,18 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         actions={
           <>
             <Link href={`/kalender?m=${b.arrival.slice(0, 7)}`} className="btn">Im Kalender</Link>
-            <Link href={`/buchungen/${b.id}/rechnung`} className="btn">Rechnung erstellen</Link>
+            {b.status === "request" ? (
+              <a href="#angebot" className="btn">Angebot senden</a>
+            ) : invoicesAllowed ? (
+              <Link href={`/buchungen/${b.id}/rechnung`} className="btn">Rechnung erstellen</Link>
+            ) : null}
             <Link href={`/buchungen/${b.id}/bearbeiten`} className="btn btn-primary">Bearbeiten</Link>
           </>
         }
       />
-      {saved && <p className="alert alert-success" style={{ marginBottom: 16 }}>Gespeichert.</p>}
+      {saved && !sp.angebot && !sp.angebotFehler && <p className="alert alert-success" style={{ marginBottom: 16 }}>Gespeichert.</p>}
+      {sp.angebot && <p className="alert alert-success" style={{ marginBottom: 16 }}>Gespeichert und Angebot an {b.email} gesendet.</p>}
+      {sp.angebotFehler && <p className="alert alert-error" style={{ marginBottom: 16 }}>Gespeichert, aber das Angebot wurde nicht gesendet: {sp.angebotFehler.slice(0, 300)}</p>}
 
       <div className="grid-3">
         <div className="stack">
@@ -96,9 +111,61 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
           <section className="card">
             <div className="card-head"><h2>Status & Quartier</h2></div>
             <div className="card-body">
-              <StatusActions id={b.id} status={b.status} guests={b.guests} apartmentId={b.apartmentId} apartments={availabilityFor(b.arrival, b.departure, b.id)} />
+              <StatusActions id={b.id} status={b.status} guests={b.guests} apartmentId={b.apartmentId} apartments={availabilityFor(b.arrival, b.departure, b.id)}
+                offerSentAt={b.offerSentAt} hasEmail={!!b.email} />
             </div>
           </section>
+
+          {(b.status === "request" || b.offerSentAt) && (
+            <section className="card" id="angebot">
+              <div className="card-head">
+                <h2>Angebot</h2>
+                {b.offerResponse === "accepted" && <span className="badge badge-confirmed" style={{ marginLeft: "auto" }}>angenommen</span>}
+                {b.offerResponse === "declined" && <span className="badge badge-declined" style={{ marginLeft: "auto" }}>abgelehnt</span>}
+                {b.offerSentAt && !b.offerResponse && <span className="badge badge-option" style={{ marginLeft: "auto" }}>gesendet</span>}
+              </div>
+              <div className="card-body stack">
+                {b.offerSentAt && b.offer && (
+                  <p className="small">
+                    Gesendet am {formatDateTime(b.offerSentAt)}: <b>{b.offer.apartment}</b>, {formatMoney(b.offer.totalCents)}, gültig bis {formatDate(b.offer.validUntil)}.
+                    {b.offerRespondedAt && <> Antwort des Gastes am {formatDateTime(b.offerRespondedAt)}.</>}
+                  </p>
+                )}
+                {b.offerResponse === "accepted" && b.status === "request" && (
+                  <p className="alert alert-warning small">Der Gast hat angenommen. Die Buchung wurde nicht automatisch bestätigt, weil sich die Anfrage seit dem Angebot geändert hat oder das Quartier inzwischen belegt ist. Bitte oben bei „Status & Quartier“ prüfen und bestätigen.</p>
+                )}
+                {b.status === "request" && !b.apartmentId && <p className="muted small">Bitte zuerst oben ein Quartier wählen. Dann erscheint hier die Vorschau des Angebots.</p>}
+                {offerPreview && offerText && (
+                  <ActionForm action={sendOfferAction}>
+                    <input type="hidden" name="id" value={b.id} />
+                    <table className="offer-table" style={{ margin: 0 }}>
+                      <tbody>
+                        {offerBox(offerPreview).box.rows?.map((r, i) => (
+                          <tr key={i} className={r.strong ? "total" : undefined}><td>{r.label}</td><td className="num">{r.value}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="muted small">Preis oder Zusatzleistungen ändern: <Link href={`/buchungen/${b.id}/bearbeiten`}>Bearbeiten</Link>. Gültig bis {formatDate(offerPreview.validUntil)}.</p>
+                    <div className="field"><label htmlFor="o-to">An</label><input id="o-to" name="to" type="email" className="input" defaultValue={b.email} required /></div>
+                    <div className="field"><label htmlFor="o-subject">Betreff</label><input id="o-subject" name="subject" className="input" defaultValue={offerText.subject} required /></div>
+                    <div className="field">
+                      <label htmlFor="o-text">Text</label>
+                      <textarea id="o-text" name="text" className="textarea" rows={13} defaultValue={offerText.text} required />
+                      <span className="muted small">Die Zeile <code>{OFFER_TOKEN}</code> wird durch die Preisübersicht ersetzt. Darunter kommen die Buttons „Angebot annehmen“ und „Ablehnen“.</span>
+                    </div>
+                    <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an mich (BCC)</label>
+                    <div>
+                      <ResendGuardButton
+                        sentAt={b.offerSentAt}
+                        question={`Das Angebot wurde bereits am ${b.offerSentAt ? formatDateTime(b.offerSentAt) : ""} gesendet. Möchten Sie es erneut senden? Der Gast bekommt dann ein neues Angebot, die Buttons im alten gelten nicht mehr.`}
+                        label={b.offerSentAt ? "Angebot erneut senden" : "Angebot senden"}
+                      />
+                    </div>
+                  </ActionForm>
+                )}
+              </div>
+            </section>
+          )}
 
           <section className="card" id="bestaetigung">
             <div className="card-head">
@@ -222,7 +289,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
             </div>
           </section>
 
-          <section className="card">
+          {invoicesAllowed && <section className="card">
             <div className="card-head"><h2>Rechnungen</h2></div>
             {invoices.length > 0 && (
               <div className="list">
@@ -242,18 +309,18 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
               {invoices.length === 0 && <p className="muted small" style={{ marginBottom: 10 }}>Noch keine Rechnung. Positionen und Empfänger werden aus der Buchung übernommen.</p>}
               <Link href={`/buchungen/${b.id}/rechnung`} className="btn btn-sm btn-primary">{invoices.some((i) => i.status !== "cancelled") ? "Weitere Rechnung erstellen" : "Rechnung erstellen"}</Link>
             </div>
-          </section>
+          </section>}
 
-          <section className="card">
+          {isAdmin(user) && <section className="card">
             <div className="card-head"><h2>Löschen</h2></div>
             <div className="card-body stack">
               <p className="muted small">Nur für Testeinträge oder Fehler. Echte Absagen besser „Stornieren“, damit der Verlauf erhalten bleibt.</p>
               <form action={removeBooking}>
                 <input type="hidden" name="id" value={b.id} />
-                <ConfirmButton label="Buchung endgültig löschen" confirmLabel="Klicken zum Löschen" />
+                <ConfirmButton label={b.status === "request" ? "Anfrage endgültig löschen" : "Buchung endgültig löschen"} confirmLabel="Klicken zum Löschen" />
               </form>
             </div>
-          </section>
+          </section>}
         </div>
       </div>
     </>

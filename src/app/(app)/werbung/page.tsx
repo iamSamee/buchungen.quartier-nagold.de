@@ -1,9 +1,10 @@
-import { requireAuth } from "@/lib/auth";
+import { requirePage } from "@/lib/auth";
+import { isAdmin } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/dates";
 import { DEFAULT_CTA, failedRecipients, kickCampaigns, listCampaigns, listOptOuts, listRecipients } from "@/lib/campaigns";
 import { mailConfigured } from "@/lib/mail";
-import { deleteContactsAction, importContactsAction, optOutAction, removeOptOutAction, stopCampaignAction } from "@/app/actions";
-import { countContacts } from "@/lib/contacts";
+import { deleteCampaignAction, deleteContactAction, deleteContactsAction, importContactsAction, optOutAction, removeOptOutAction, stopCampaignAction } from "@/app/actions";
+import { countContacts, listContacts } from "@/lib/contacts";
 import { CampaignForm } from "@/components/CampaignForm";
 import { ActionForm, ConfirmButton } from "@/components/forms";
 import { PageHead } from "@/components/ui";
@@ -11,7 +12,8 @@ import { PageHead } from "@/components/ui";
 export const metadata = { title: "Werbemails" };
 
 export default async function CampaignsPage() {
-  await requireAuth();
+  const user = await requirePage("werbung");
+  const admin = isAdmin(user);
   kickCampaigns(); // resumes an unfinished send after a server restart
   const campaigns = listCampaigns();
   const optouts = listOptOuts();
@@ -63,6 +65,12 @@ export default async function CampaignsPage() {
                         </form>
                       </>
                     )}
+                    {admin && c.status !== "sending" && (
+                      <form action={deleteCampaignAction} style={{ marginTop: 6 }}>
+                        <input type="hidden" name="id" value={c.id} />
+                        <ConfirmButton label="Aus der Liste löschen" confirmLabel="Wirklich löschen?" className="btn-link danger small" />
+                      </form>
+                    )}
                     {failed.length > 0 && (
                       <details className="small" style={{ marginTop: 6 }}>
                         <summary className="muted" style={{ cursor: "pointer" }}>Fehlgeschlagene anzeigen</summary>
@@ -90,6 +98,27 @@ export default async function CampaignsPage() {
               </div>
             </ActionForm>
             {contactCount > 0 && (
+              <details>
+                <summary className="small" style={{ cursor: "pointer", fontWeight: 600 }}>Importierte Kontakte anzeigen ({contactCount})</summary>
+                <div className="list" style={{ marginTop: 8, border: "1px solid var(--border)", borderRadius: 8, maxHeight: 320, overflow: "auto" }}>
+                  {listContacts().map((c) => (
+                    <div key={c.id} className="list-item" style={{ padding: "8px 12px" }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="small" style={{ fontWeight: 600 }}>{`${c.salutation} ${c.firstName} ${c.lastName}`.trim() || c.email}{c.company ? <span className="muted"> · {c.company}</span> : null}</div>
+                        <div className="muted small">{c.email}</div>
+                      </div>
+                      {admin && (
+                        <form action={deleteContactAction}>
+                          <input type="hidden" name="id" value={c.id} />
+                          <ConfirmButton label="Löschen" confirmLabel="Wirklich?" className="btn-link danger small" />
+                        </form>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+            {admin && contactCount > 0 && (
               <form action={deleteContactsAction}>
                 <ConfirmButton label="Alle importierten Kontakte löschen" confirmLabel={`Wirklich alle ${contactCount} löschen?`} />
               </form>

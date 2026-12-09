@@ -3,8 +3,8 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { changePassword, checkCredentials, createResetToken, endSession, isBlocked, MIN_PASSWORD, recordHit, requireAuth, resetPassword, startSession } from "@/lib/auth";
-import { appUrl, guestMailHtml, resetEmail, reviewText, sendMail } from "@/lib/mail";
+import { changePassword, checkCredentials, createResetToken, createUser, endSession, getUser, isBlocked, MIN_PASSWORD, newInvite, recordHit, removeUser, requireAdmin, requireAuth, requireBookings, requirePage, resetPassword, startSession, updateUser } from "@/lib/auth";
+import { appUrl, guestMailHtml, inviteEmail, resetEmail, reviewText, sendMail } from "@/lib/mail";
 import { formatDate, isIsoDate, nightsBetween } from "@/lib/dates";
 import { formatMoney, parseMoney } from "@/lib/pricing";
 import * as repo from "@/lib/repo";
@@ -13,8 +13,10 @@ import * as camp from "@/lib/campaigns";
 import * as guestFolder from "@/lib/guestFolder";
 import * as contacts from "@/lib/contacts";
 import * as cleaning from "@/lib/cleaning";
+import * as offers from "@/lib/offers";
 import { DEFAULT_REVIEW_SUBJECT, DEFAULT_REVIEW_TEXT, saveReviewSettings } from "@/lib/reviews";
 import { withCodes } from "@/lib/confirmation";
+import { canSee, PAGES, PAGE_KEYS, type PageKey, type Role } from "@/lib/permissions";
 import { BLOCKING_STATUSES, normalizeSalutation, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
 
 const str = (fd: FormData, k: string, max = 2000) => String(fd.get(k) ?? "").trim().slice(0, max);
@@ -49,7 +51,8 @@ export async function login(_prev: FormState, fd: FormData): Promise<FormState> 
     return { error: "E-Mail oder Passwort ist falsch." };
   }
   await startSession(user.id);
-  redirect("/");
+  // Staff without the overview start on their first page.
+  redirect(PAGES.find((p) => canSee(user, p.key))?.href ?? "/einstellungen");
 }
 
 export async function logout() {
@@ -174,7 +177,7 @@ const conflictText = (c: repo.Conflict[]) =>
   "Das Quartier ist in diesem Zeitraum belegt: " + c.map((x) => `${x.label} (${formatDate(x.start)}–${formatDate(x.end)})`).join(", ");
 
 export async function saveBooking(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requireBookings();
   const id = int(fd, "id");
   const { input, errors } = readBooking(fd);
   if (Object.keys(errors).length) return { error: "Bitte die markierten Felder prüfen.", fieldErrors: errors };
@@ -194,12 +197,69 @@ export async function saveBooking(_prev: FormState, fd: FormData): Promise<FormS
     bookingId = repo.createBooking(input, `Angelegt als „${STATUS_LABEL[input.status]}“`);
   }
   refreshAll();
+  // "Speichern & Angebot senden": the booking is saved either way; a failed send is shown on the booking page.
+  if (str(fd, "intent") === "offer") {
+    let result = "angebot=gesendet";
+    try {
+      await offers.sendOffer(bookingId);
+    } catch (err) {
+      console.error("[angebot] Versand fehlgeschlagen:", err);
+      result = `angebotFehler=${encodeURIComponent((err as Error).message)}`;
+    }
+    refreshAll();
+    redirect(`/buchungen/${bookingId}?gespeichert=1&${result}#angebot`);
+  }
   redirect(`/buchungen/${bookingId}?gespeichert=1`);
+}
+
+/**
+ * Sends the offer for a request. From the request list (with the Quartier picked there)
+ * or from the booking page (with the edited text).
+ */
+export async function sendOfferAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireBookings();
+  const id = int(fd, "id");
+  const booking = repo.getBooking(id);
+  if (!booking) return { error: "Diese Anfrage gibt es nicht mehr." };
+  if (booking.status !== "request") return { error: "Ein Angebot kann nur für offene Anfragen gesendet werden." };
+  const aptRaw = str(fd, "apartmentId");
+  if (aptRaw && Number(aptRaw) !== booking.apartmentId) {
+    const apt = repo.listApartments().find((a) => a.id === Number(aptRaw));
+    if (!apt) return { error: "Unbekanntes Quartier." };
+    repo.updateBooking(id, { ...repo.toInput(booking), apartmentId: apt.id }, `Quartier für das Angebot zugeteilt: ${apt.name}`);
+  }
+  const to = str(fd, "to", 200);
+  if (to && !validEmail(to)) return { error: "Bitte eine gültige Empfänger-Adresse angeben." };
+  try {
+    const r = await offers.sendOffer(id, {
+      to: to || undefined,
+      subject: str(fd, "subject", 200) || undefined,
+      text: str(fd, "text", 5000) || undefined,
+      bcc: fd.get("copy") === "on" ? user.email : undefined,
+    });
+    refreshAll();
+    return { ok: `Angebot an ${r.to} gesendet.` };
+  } catch (err) {
+    console.error("[angebot] Versand fehlgeschlagen:", err);
+    refreshAll();
+    return { error: `Angebot nicht gesendet: ${(err as Error).message}` };
+  }
+}
+
+export async function saveOfferSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requirePage("einstellungen");
+  offers.saveOfferSettings({
+    subject: str(fd, "subject", 200) || offers.DEFAULT_OFFER_SUBJECT,
+    text: str(fd, "text", 5000).replace(/\r\n?/g, "\n") || offers.DEFAULT_OFFER_TEXT,
+    validDays: Math.min(60, Math.max(1, int(fd, "validDays", 7))),
+  });
+  refreshAll();
+  return { ok: "Gespeichert. Gilt für alle neuen Angebote." };
 }
 
 /** Quick status changes from lists and the detail page (accept, reserve, decline, cancel). */
 export async function changeStatus(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requireBookings();
   const id = int(fd, "id");
   const status = str(fd, "status") as BookingStatus;
   const booking = repo.getBooking(id);
@@ -219,7 +279,7 @@ export async function changeStatus(_prev: FormState, fd: FormData): Promise<Form
 }
 
 export async function addNote(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requireBookings();
   const id = int(fd, "id");
   const text = str(fd, "text", 1000);
   if (!text || !repo.getBooking(id)) return {};
@@ -230,7 +290,7 @@ export async function addNote(_prev: FormState, fd: FormData): Promise<FormState
 
 /** Booking confirmation to the guest, with the access codes and the guest folder. */
 export async function sendConfirmationAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  const user = await requireAuth();
+  const user = await requireBookings();
   const id = int(fd, "id");
   const booking = repo.getBooking(id);
   if (!booking) return { error: "Diese Buchung gibt es nicht mehr." };
@@ -269,15 +329,27 @@ export async function sendConfirmationAction(_prev: FormState, fd: FormData): Pr
 }
 
 export async function removeBooking(fd: FormData) {
-  await requireAuth();
+  await requireAdmin();
+  const booking = repo.getBooking(int(fd, "id"));
   repo.deleteBooking(int(fd, "id"));
   refreshAll();
-  redirect("/buchungen?tab=all&geloescht=1");
+  redirect(booking?.status === "request" ? "/anfragen?geloescht=1" : "/buchungen?tab=all&geloescht=1");
+}
+
+/** Deletes the ticked bookings or requests (e.g. all test entries before going live). */
+export async function deleteBookingsAction(fd: FormData) {
+  await requireAdmin();
+  const ids = fd.getAll("id").map((v) => Math.trunc(Number(v))).filter((n) => n > 0);
+  const n = ids.length ? repo.deleteBookings(ids) : 0;
+  refreshAll();
+  const back = str(fd, "back", 200);
+  const base = back.startsWith("/") && !back.startsWith("//") ? back : "/buchungen";
+  redirect(`${base}${base.includes("?") ? "&" : "?"}geloescht=${n}`);
 }
 
 // --- Availability (blocks) -------------------------------------------------------------------
 export async function addBlockAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("verfuegbarkeit");
   const apartmentIds = fd.getAll("apartmentId").map(Number).filter(Boolean);
   const start = str(fd, "start", 10);
   const lastNight = str(fd, "end", 10);
@@ -291,14 +363,14 @@ export async function addBlockAction(_prev: FormState, fd: FormData): Promise<Fo
 }
 
 export async function deleteBlockAction(fd: FormData) {
-  await requireAuth();
+  await requirePage("verfuegbarkeit");
   repo.deleteBlock(int(fd, "id"));
   refreshAll();
 }
 
 // --- Apartments & prices -----------------------------------------------------------------
 export async function saveApartmentAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("preise");
   const id = int(fd, "id");
   const name = str(fd, "name", 80);
   if (!name) return { error: "Bitte einen Namen angeben." };
@@ -320,7 +392,7 @@ export async function saveApartmentAction(_prev: FormState, fd: FormData): Promi
 
 /** Price tiers of one apartment, or the standard tiers (empty apartmentId). They come as parallel arrays. */
 export async function saveRatesAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("preise");
   const raw = str(fd, "apartmentId");
   const apartmentId = raw ? Number(raw) : null;
   if (apartmentId != null && !repo.listApartments().some((a) => a.id === apartmentId)) return { error: "Unbekanntes Quartier." };
@@ -345,7 +417,7 @@ export async function saveRatesAction(_prev: FormState, fd: FormData): Promise<F
 }
 
 export async function addSeasonAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("preise");
   const start = str(fd, "start", 10);
   const lastNight = str(fd, "end", 10);
   const price = parseMoney(fd.get("price"));
@@ -359,13 +431,13 @@ export async function addSeasonAction(_prev: FormState, fd: FormData): Promise<F
 }
 
 export async function deleteSeasonAction(fd: FormData) {
-  await requireAuth();
+  await requirePage("preise");
   repo.deleteSeason(int(fd, "id"));
   refreshAll();
 }
 
 export async function saveExtraAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("preise");
   const name = str(fd, "name", 120);
   const price = parseMoney(fd.get("price"));
   const unit = str(fd, "unit") as ExtraUnit;
@@ -385,13 +457,13 @@ export async function saveExtraAction(_prev: FormState, fd: FormData): Promise<F
 }
 
 export async function deleteExtraAction(fd: FormData) {
-  await requireAuth();
+  await requirePage("preise");
   repo.deleteExtra(int(fd, "id"));
   refreshAll();
 }
 
 export async function saveSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("einstellungen");
   const deposit = parseMoney(fd.get("defaultDeposit"));
   if (deposit == null) return { error: "Bitte einen gültigen Betrag angeben." };
   const review = str(fd, "googleReviewUrl", 500);
@@ -403,7 +475,7 @@ export async function saveSettingsAction(_prev: FormState, fd: FormData): Promis
 }
 
 export async function saveReviewSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("einstellungen");
   const enabled = fd.get("enabled") === "on";
   const subject = str(fd, "subject", 200) || DEFAULT_REVIEW_SUBJECT;
   const text = str(fd, "text", 5000).replace(/\r\n?/g, "\n") || DEFAULT_REVIEW_TEXT;
@@ -414,7 +486,7 @@ export async function saveReviewSettingsAction(_prev: FormState, fd: FormData): 
 }
 
 export async function saveCleaningSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("einstellungen");
   const recipients = cleaning.parseRecipients(str(fd, "recipients", 1000));
   const bad = cleaning.invalidRecipients(recipients);
   if (bad.length) return { error: `Ungültige E-Mail-Adresse: ${bad.join(", ")}` };
@@ -426,7 +498,7 @@ export async function saveCleaningSettingsAction(_prev: FormState, fd: FormData)
 }
 
 export async function sendCleaningJobAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requireBookings();
   const id = int(fd, "id");
   const booking = repo.getBooking(id);
   if (!booking) return { error: "Diese Buchung gibt es nicht mehr." };
@@ -442,7 +514,7 @@ export async function sendCleaningJobAction(_prev: FormState, fd: FormData): Pro
 
 // --- Guest folder ---------------------------------------------------------------------------
 export async function uploadGuestFolderAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("einstellungen");
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Bitte eine PDF-Datei auswählen." };
   if (file.size > guestFolder.GUEST_FOLDER_MAX_BYTES) return { error: "Die Datei ist zu groß (höchstens 10 MB)." };
@@ -453,7 +525,7 @@ export async function uploadGuestFolderAction(_prev: FormState, fd: FormData): P
 }
 
 export async function deleteGuestFolderAction() {
-  await requireAuth();
+  await requireAdmin();
   guestFolder.deleteGuestFolder();
   refreshAll();
 }
@@ -462,7 +534,7 @@ export async function deleteGuestFolderAction() {
 const VAT_RATES = [0, 7, 19];
 
 export async function createInvoiceAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("rechnungen");
   const bookingId = int(fd, "bookingId");
   const booking = repo.getBooking(bookingId);
   if (!booking) return { error: "Diese Buchung gibt es nicht mehr." };
@@ -510,7 +582,7 @@ export async function createInvoiceAction(_prev: FormState, fd: FormData): Promi
 }
 
 export async function sendInvoiceAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  const user = await requireAuth();
+  const user = await requirePage("rechnungen");
   const inv = invoices.getInvoice(int(fd, "id"));
   if (!inv) return { error: "Diese Rechnung gibt es nicht mehr." };
   const to = str(fd, "to", 200);
@@ -540,8 +612,20 @@ export async function sendInvoiceAction(_prev: FormState, fd: FormData): Promise
   return { ok: `Rechnung an ${to} gesendet.` };
 }
 
+/** Test invoices only (see invoices.deleteInvoice). */
+export async function deleteInvoiceAction(fd: FormData) {
+  await requireAdmin();
+  const inv = invoices.getInvoice(int(fd, "id"));
+  if (inv) {
+    invoices.deleteInvoice(inv.id);
+    if (inv.bookingId && repo.getBooking(inv.bookingId)) repo.addEvent(inv.bookingId, `Rechnung ${inv.number} gelöscht`);
+  }
+  refreshAll();
+  redirect("/rechnungen?geloescht=1");
+}
+
 export async function invoiceStatusAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("rechnungen");
   const inv = invoices.getInvoice(int(fd, "id"));
   const status = str(fd, "status");
   if (!inv || !["issued", "paid", "cancelled"].includes(status)) return { error: "Aktion nicht möglich." };
@@ -561,7 +645,7 @@ export async function invoiceStatusAction(_prev: FormState, fd: FormData): Promi
 }
 
 export async function saveInvoiceSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("einstellungen");
   const vat = (k: string, fallback: number) => (VAT_RATES.includes(int(fd, k, fallback)) ? int(fd, k, fallback) : fallback);
   const email = str(fd, "email", 200);
   if (email && !validEmail(email)) return { error: "Die E-Mail-Adresse sieht nicht vollständig aus." };
@@ -592,7 +676,7 @@ export async function saveInvoiceSettingsAction(_prev: FormState, fd: FormData):
 
 // --- Promotional emails ---------------------------------------------------------------------------
 export async function sendCampaignAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  const user = await requireAuth();
+  const user = await requirePage("werbung");
   const subject = str(fd, "subject", 200);
   const body = str(fd, "body", 10000);
   const mode = str(fd, "mode");
@@ -621,7 +705,7 @@ export async function sendCampaignAction(_prev: FormState, fd: FormData): Promis
 }
 
 export async function importContactsAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("werbung");
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Bitte eine CSV-Datei auswählen." };
   if (file.size > 5 * 1024 * 1024) return { error: "Die Datei ist zu groß (höchstens 5 MB)." };
@@ -634,20 +718,32 @@ export async function importContactsAction(_prev: FormState, fd: FormData): Prom
   return { ok: `Gästeliste importiert: ${parts.join(", ")}.` };
 }
 
+export async function deleteContactAction(fd: FormData) {
+  await requireAdmin();
+  contacts.deleteContact(int(fd, "id"));
+  revalidatePath("/werbung");
+}
+
+export async function deleteCampaignAction(fd: FormData) {
+  await requireAdmin();
+  camp.deleteCampaign(int(fd, "id"));
+  revalidatePath("/werbung");
+}
+
 export async function deleteContactsAction() {
-  await requireAuth();
+  await requireAdmin();
   contacts.deleteAllContacts();
   revalidatePath("/werbung");
 }
 
 export async function stopCampaignAction(fd: FormData) {
-  await requireAuth();
+  await requirePage("werbung");
   camp.stopCampaign(int(fd, "id"));
   revalidatePath("/werbung");
 }
 
 export async function optOutAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireAuth();
+  await requirePage("werbung");
   const email = str(fd, "email", 200).toLowerCase();
   if (!validEmail(email)) return { error: "Bitte eine gültige E-Mail-Adresse angeben." };
   camp.addOptOut(email, "manuell");
@@ -656,7 +752,64 @@ export async function optOutAction(_prev: FormState, fd: FormData): Promise<Form
 }
 
 export async function removeOptOutAction(fd: FormData) {
-  await requireAuth();
+  await requirePage("werbung");
   camp.removeOptOut(str(fd, "email", 200));
   revalidatePath("/werbung");
+}
+
+// --- Users (administrators only) -----------------------------------------------------------
+function readUser(fd: FormData) {
+  const role: Role = str(fd, "role") === "editor" ? "editor" : "admin";
+  const pages = fd.getAll("pages").map(String).filter((p): p is PageKey => (PAGE_KEYS as string[]).includes(p));
+  return { email: str(fd, "email", 200).toLowerCase(), name: str(fd, "name", 80), role, pages };
+}
+
+async function sendInvite(id: number, token: string): Promise<string | null> {
+  const u = getUser(id);
+  if (!u) return "Benutzer nicht gefunden.";
+  try {
+    await sendMail({ to: u.email, ...inviteEmail(u.name, u.email, `${appUrl()}/passwort-neu?token=${token}`), logo: true });
+    return null;
+  } catch (err) {
+    console.error("[benutzer] Einladung konnte nicht gesendet werden:", err);
+    return (err as Error).message;
+  }
+}
+
+export async function saveUserAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireAdmin();
+  const id = int(fd, "id");
+  const u = readUser(fd);
+  if (!validEmail(u.email)) return { error: "Bitte eine gültige E-Mail-Adresse angeben." };
+  if (u.role === "editor" && !u.pages.length) return { error: "Bitte mindestens eine Seite freigeben." };
+
+  if (!id) {
+    const r = createUser(u);
+    if (r === "exists") return { error: "Für diese E-Mail-Adresse gibt es schon einen Benutzer." };
+    const problem = await sendInvite(r.id, r.token);
+    refreshAll();
+    return problem
+      ? { error: `Benutzer angelegt, aber die Einladung wurde nicht gesendet: ${problem}. Später über „Einladung erneut senden“ nachholen.` }
+      : { ok: `Benutzer angelegt. ${u.email} bekommt eine E-Mail, um das Passwort festzulegen.` };
+  }
+  if (id === me.id && u.role !== "admin") return { error: "Sie können sich nicht selbst die Administrator-Rechte entziehen." };
+  const r = updateUser(id, u);
+  if (r === "exists") return { error: "Für diese E-Mail-Adresse gibt es schon einen Benutzer." };
+  if (r === "last-admin") return { error: "Es muss mindestens ein Administrator bleiben." };
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
+export async function resendInviteAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAdmin();
+  const id = int(fd, "id");
+  const problem = await sendInvite(id, newInvite(id));
+  return problem ? { error: `Nicht gesendet: ${problem}` } : { ok: "Einladung gesendet (7 Tage gültig)." };
+}
+
+export async function deleteUserAction(fd: FormData) {
+  const me = await requireAdmin();
+  const id = int(fd, "id");
+  if (id !== me.id) removeUser(id); // removeUser keeps the last administrator
+  refreshAll();
 }

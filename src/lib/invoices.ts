@@ -188,6 +188,12 @@ export function createInvoice(d: InvoiceDraft): Invoice {
   return getInvoice(id) as Invoice;
 }
 
+/**
+ * Only for test invoices before going live: real invoices must be kept (GoBD) and are
+ * cancelled instead. Deleting the newest ones frees their numbers again.
+ */
+export const deleteInvoice = (id: number) => db().prepare("DELETE FROM invoices WHERE id = ?").run(id);
+
 export const markInvoiceSent = (id: number, to: string) =>
   db().prepare("UPDATE invoices SET sent_at = ?, sent_to = ? WHERE id = ?").run(new Date().toISOString(), to, id);
 export function setInvoiceStatus(id: number, status: InvoiceStatus) {

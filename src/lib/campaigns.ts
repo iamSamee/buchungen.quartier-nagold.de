@@ -193,6 +193,8 @@ export function listCampaigns(): Campaign[] {
 export const failedRecipients = (campaignId: number) =>
   (db().prepare("SELECT email, error FROM campaign_recipients WHERE campaign_id = ? AND status = 'failed'").all(campaignId) as Row[]).map((r) => ({ email: s(r.email), error: s(r.error) }));
 
+/** Removes a finished or stopped mailing from the history (recipients included). */
+export const deleteCampaign = (id: number) => db().prepare("DELETE FROM campaigns WHERE id = ? AND status != 'sending'").run(id);
 export const stopCampaign = (id: number) => {
   db().prepare("UPDATE campaign_recipients SET status = 'skipped' WHERE campaign_id = ? AND status = 'pending'").run(id);
   db().prepare("UPDATE campaigns SET status = 'stopped' WHERE id = ?").run(id);

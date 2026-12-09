@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { db, transaction } from "./db";
 import { overlaps, todayIso } from "./dates";
 import { calculateQuote } from "./pricing";
-import { normalizeSalutation, type Apartment, type Block, type Booking, type BookingEvent, type BookingExtra, type BookingStatus, type Extra, type Rate, type Season } from "./types";
+import { normalizeSalutation, type Apartment, type OfferResponse, type OfferSnapshot, type Block, type Booking, type BookingEvent, type BookingExtra, type BookingStatus, type Extra, type Rate, type Season } from "./types";
 
 type Row = Record<string, unknown>;
 const all = (sql: string, ...p: (string | number | null)[]) => db().prepare(sql).all(...p) as Row[];
@@ -47,8 +47,20 @@ const toBookingRow = (r: Row): BookingRow => ({
   paidCents: n(r.paid_cents), notes: s(r.notes), billingAddress: s(r.billing_address), vatId: s(r.vat_id), accessCodes: s(r.access_codes),
   confirmationSentAt: r.confirmation_sent_at == null ? null : s(r.confirmation_sent_at),
   cleaningNotifiedAt: r.cleaning_notified_at == null ? null : s(r.cleaning_notified_at),
-  cleaningDoneAt: r.cleaning_done_at == null ? null : s(r.cleaning_done_at), createdAt: s(r.created_at), updatedAt: s(r.updated_at),
+  cleaningDoneAt: r.cleaning_done_at == null ? null : s(r.cleaning_done_at),
+  offerSentAt: r.offer_sent_at == null ? null : s(r.offer_sent_at), offer: parseOffer(r.offer_json),
+  offerResponse: (["accepted", "declined"].includes(s(r.offer_response)) ? s(r.offer_response) : "") as OfferResponse,
+  offerRespondedAt: r.offer_responded_at == null ? null : s(r.offer_responded_at),
+  createdAt: s(r.created_at), updatedAt: s(r.updated_at),
 });
+function parseOffer(v: unknown): OfferSnapshot | null {
+  if (!v) return null;
+  try {
+    return JSON.parse(String(v)) as OfferSnapshot;
+  } catch {
+    return null;
+  }
+}
 
 // --- Reading ----------------------------------------------------------------------
 export const listApartments = (activeOnly = false) =>
@@ -76,7 +88,7 @@ export function listBookings(filter: BookingFilter, query = ""): BookingRow[] {
     current: "status IN ('option','confirmed') AND arrival <= ? AND departure > ?",
     past: "status IN ('option','confirmed') AND departure <= ?",
     cancelled: "status IN ('declined','cancelled')",
-    all: "1 = 1",
+    all: "status != 'request'", // open requests live on the Anfragen page until confirmed
   };
   const params: (string | number)[] = filter === "upcoming" || filter === "past" ? [today] : filter === "current" ? [today, today] : [];
   let sql = `SELECT * FROM bookings WHERE ${where[filter]}`;
@@ -143,7 +155,20 @@ export const guestName = (b: Pick<Booking, "firstName" | "lastName" | "company">
   `${b.firstName} ${b.lastName}`.trim() || b.company || "Ohne Namen";
 
 // --- Writing ----------------------------------------------------------------------
-export type BookingInput = Omit<Booking, "id" | "ref" | "confirmationSentAt" | "cleaningNotifiedAt" | "cleaningDoneAt" | "createdAt" | "updatedAt">;
+export type BookingInput = Omit<
+  Booking,
+  "id" | "ref" | "confirmationSentAt" | "cleaningNotifiedAt" | "cleaningDoneAt" | "offerSentAt" | "offer" | "offerResponse" | "offerRespondedAt" | "createdAt" | "updatedAt"
+>;
+
+/** The editable fields of a stored booking (e.g. to save it again with one field changed). */
+export function toInput(b: Booking): BookingInput {
+  return {
+    status: b.status, apartmentId: b.apartmentId, arrival: b.arrival, departure: b.departure, guests: b.guests, salutation: b.salutation,
+    firstName: b.firstName, lastName: b.lastName, company: b.company, email: b.email, phone: b.phone, message: b.message, source: b.source,
+    inquiryType: b.inquiryType, priceOverrideCents: b.priceOverrideCents, depositCents: b.depositCents, paymentStatus: b.paymentStatus,
+    paidCents: b.paidCents, notes: b.notes, billingAddress: b.billingAddress, vatId: b.vatId, accessCodes: b.accessCodes, extras: b.extras,
+  };
+}
 
 function newRef(): string {
   const year = todayIso().slice(2, 4);
@@ -212,6 +237,10 @@ export function setBookingStatus(id: number, status: BookingStatus, apartmentId:
 }
 
 export const deleteBooking = (id: number) => run("DELETE FROM bookings WHERE id = ?", id);
+/** Several bookings / requests at once (e.g. test entries). Their invoices stay, without the link. */
+export function deleteBookings(ids: number[]): number {
+  return transaction(db(), () => ids.reduce((n, id) => n + Number(run("DELETE FROM bookings WHERE id = ?", id).changes), 0));
+}
 
 export function setBookingPayment(id: number, paidCents: number, status: Booking["paymentStatus"], eventText: string) {
   transaction(db(), () => {
@@ -225,6 +254,32 @@ export function markConfirmationSent(id: number, eventText: string) {
     run("UPDATE bookings SET confirmation_sent_at = ? WHERE id = ?", new Date().toISOString(), id);
     addEvent(id, eventText);
   });
+}
+
+/** Stores what was offered; a new offer replaces the old one (and its links) and clears an earlier answer. */
+export function markOfferSent(id: number, offer: OfferSnapshot, sentAt: string, eventText: string) {
+  transaction(db(), () => {
+    run("UPDATE bookings SET offer_sent_at = ?, offer_json = ?, offer_response = '', offer_responded_at = NULL, updated_at = ? WHERE id = ?",
+      sentAt, JSON.stringify(offer), sentAt, id);
+    addEvent(id, eventText);
+  });
+}
+
+export function setOfferResponse(id: number, response: OfferResponse, eventText: string) {
+  transaction(db(), () => {
+    const now = new Date().toISOString();
+    run("UPDATE bookings SET offer_response = ?, offer_responded_at = ?, updated_at = ? WHERE id = ?", response, response ? now : null, now, id);
+    addEvent(id, eventText);
+  });
+}
+
+/** Requests with an open offer for this apartment in the period (they do not block it, but are worth a hint). */
+export function pendingOffers(apartmentId: number, arrival: string, departure: string, ignoreBookingId?: number): BookingRow[] {
+  return all(
+    `SELECT * FROM bookings WHERE status = 'request' AND offer_sent_at IS NOT NULL AND offer_response = '' AND apartment_id = ?
+       AND arrival < ? AND departure > ? AND id != ?`,
+    apartmentId, departure, arrival, ignoreBookingId ?? -1,
+  ).map(toBookingRow);
 }
 
 export const setBillingAddress = (id: number, address: string) => run("UPDATE bookings SET billing_address = ? WHERE id = ?", address, id);

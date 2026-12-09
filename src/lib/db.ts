@@ -85,6 +85,10 @@ CREATE TABLE IF NOT EXISTS bookings (
   review_sent_at TEXT,
   cleaning_notified_at TEXT,
   cleaning_done_at TEXT,
+  offer_sent_at TEXT,
+  offer_json TEXT NOT NULL DEFAULT '',
+  offer_response TEXT NOT NULL DEFAULT '',
+  offer_responded_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -110,6 +114,8 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE COLLATE NOCASE,
   name TEXT NOT NULL DEFAULT '',
   password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'admin',
+  pages TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -200,7 +206,7 @@ const DEFAULT_RATES: [string, number, number, "night" | "month"][] = [
   ["Ab 6 Monaten", 180, 129000, "month"],
   ["Ab 9 Monaten", 270, 118000, "month"],
 ];
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 /**
  * Starting data: the 10 units from the website, prices and extras as listed there.
@@ -239,7 +245,7 @@ export function db(): DatabaseSync {
   const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (n === 0) transaction(d, () => seed(d));
   else if (version < 1) transaction(d, () => migrateToUnits(d));
-  if (version < 6) addColumns(d);
+  if (version < 7) addColumns(d);
   d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   instance = d;
   return d;
@@ -252,6 +258,7 @@ export const dataDir = () => DATA_DIR;
  * Columns added after the first release (missing ones are added, existing ones left alone).
  * v2: VAT ID, access codes, "confirmation sent". v3: "review request sent". v4: salutation, greeting.
  * v5: call-to-action button of promotional emails. v6: cleaning job sent / done.
+ * v7: offers (sent, snapshot, guest's answer); user roles and page permissions.
  */
 function addColumns(d: DatabaseSync) {
   const add: [string, string, string][] = [
@@ -265,6 +272,12 @@ function addColumns(d: DatabaseSync) {
     ["campaigns", "cta_url", "TEXT NOT NULL DEFAULT ''"],
     ["bookings", "cleaning_notified_at", "TEXT"],
     ["bookings", "cleaning_done_at", "TEXT"],
+    ["bookings", "offer_sent_at", "TEXT"],
+    ["bookings", "offer_json", "TEXT NOT NULL DEFAULT ''"],
+    ["bookings", "offer_response", "TEXT NOT NULL DEFAULT ''"],
+    ["bookings", "offer_responded_at", "TEXT"],
+    ["users", "role", "TEXT NOT NULL DEFAULT 'admin'"],
+    ["users", "pages", "TEXT NOT NULL DEFAULT ''"],
   ];
   for (const [table, name, def] of add) {
     const have = (d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === name);

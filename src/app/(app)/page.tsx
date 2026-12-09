@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireAuth } from "@/lib/auth";
+import { requirePage } from "@/lib/auth";
 import { addDays, addMonths, firstOfMonth, formatDate, formatMonth, monthOf, nightsBetween, nightsLabel, todayIso, WEEKDAYS_SHORT, weekday } from "@/lib/dates";
 import { formatMoney } from "@/lib/pricing";
 import { guestName, listApartments, listBookings, listBookingsInRange, occupancy } from "@/lib/repo";
@@ -18,7 +18,7 @@ function DateChip({ iso }: { iso: string }) {
 }
 
 export default async function Dashboard() {
-  await requireAuth();
+  await requirePage("uebersicht");
   const today = todayIso();
   const month = monthOf(today);
   const monthStart = firstOfMonth(month);

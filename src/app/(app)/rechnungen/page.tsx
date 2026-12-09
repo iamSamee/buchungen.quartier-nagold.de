@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireAuth } from "@/lib/auth";
+import { requirePage } from "@/lib/auth";
 import { formatDate } from "@/lib/dates";
 import { invoiceTotals, listInvoices } from "@/lib/invoices";
 import { formatMoney } from "@/lib/pricing";
@@ -10,8 +10,8 @@ export const metadata = { title: "Rechnungen" };
 
 const BADGE = { issued: "badge-open", paid: "badge-paid", cancelled: "badge-cancelled" } as const;
 
-export default async function InvoicesPage() {
-  await requireAuth();
+export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ geloescht?: string }> }) {
+  await requirePage("rechnungen");
   const invoices = listInvoices();
   const open = invoices.filter((i) => i.status === "issued");
   const openSum = open.reduce((s, i) => s + invoiceTotals(i).due, 0);
@@ -21,6 +21,7 @@ export default async function InvoicesPage() {
         title="Rechnungen"
         subtitle={open.length ? `${open.length} offen · ${formatMoney(openSum)} ausstehend` : "Rechnungen erstellen Sie direkt in der Buchung („Rechnung erstellen“)."}
       />
+      {(await searchParams).geloescht && <p className="alert alert-success" style={{ marginBottom: 16 }}>Rechnung gelöscht.</p>}
       <section className="card">
         {invoices.length === 0 ? (
           <div className="empty">

@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth";
+import { requirePage } from "@/lib/auth";
 import { addDays, formatDate } from "@/lib/dates";
 import { centsToInput, formatMoney } from "@/lib/pricing";
 import { listApartments, listExtras, listRates, listSeasons } from "@/lib/repo";
@@ -70,7 +70,7 @@ function ApartmentForm({ apartment }: { apartment?: Apartment }) {
 }
 
 export default async function PricesPage() {
-  await requireAuth();
+  await requirePage("preise");
   const apartments = listApartments();
   const rates = listRates();
   const seasons = listSeasons();

@@ -6,7 +6,8 @@
 import Link from "next/link";
 import { startTransition, useActionState, useMemo, useState } from "react";
 import { saveBooking, type FormState } from "@/app/actions";
-import { formatDate, nightsBetween, nightsLabel, overlaps } from "@/lib/dates";
+import { ResendGuardButton } from "@/components/forms";
+import { formatDate, formatDateTime, nightsBetween, nightsLabel, overlaps } from "@/lib/dates";
 import { calculateQuote, centsToInput, extraMultiplier, formatMoney, parseMoney } from "@/lib/pricing";
 import { BLOCKING_STATUSES, EXTRA_UNIT_LABEL, PAYMENT_LABEL, STATUS_LABEL, type Apartment, type BookingExtra, type BookingStatus, type Extra, type ExtraUnit, type PaymentStatus, type Rate, type Salutation, type Season } from "@/lib/types";
 
@@ -35,6 +36,7 @@ export type EditorBooking = {
   billingAddress: string;
   vatId: string;
   accessCodes: string;
+  offerSentAt?: string | null;
   extras: BookingExtra[];
 };
 
@@ -93,7 +95,8 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
       onSubmit={(e) => {
         // Manual submit: a plain `action` prop would reset the form after every attempt (React 19).
         e.preventDefault();
-        const fd = new FormData(e.currentTarget);
+        // With the clicked button, so "Speichern & Angebot senden" arrives as intent=offer.
+        const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
         startTransition(() => action(fd));
       }}
     >
@@ -349,8 +352,20 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
         {state.error && <p className="alert alert-error" role="alert">{state.error}</p>}
         <div className="row">
           <button className="btn btn-primary" disabled={pending}>{pending ? "Speichern …" : b.id ? "Änderungen speichern" : "Buchung anlegen"}</button>
+          {b.status === "request" && (
+            <ResendGuardButton
+              sentAt={booking.offerSentAt ?? null}
+              question={`Das Angebot wurde bereits am ${booking.offerSentAt ? formatDateTime(booking.offerSentAt) : ""} gesendet. Möchten Sie es erneut senden? Der Gast bekommt dann ein neues Angebot, die Buttons im alten gelten nicht mehr.`}
+              name="intent"
+              value="offer"
+              className="btn btn-success"
+              disabled={pending || !b.apartmentId || !b.email}
+              label={booking.offerSentAt ? "Speichern & Angebot erneut senden" : "Speichern & Angebot senden"}
+            />
+          )}
           <Link href={b.id ? `/buchungen/${b.id}` : "/buchungen"} className="btn btn-ghost">Abbrechen</Link>
         </div>
+        {b.status === "request" && !b.apartmentId && <p className="muted small">Für ein Angebot bitte zuerst ein Quartier wählen.</p>}
       </div>
     </form>
   );
