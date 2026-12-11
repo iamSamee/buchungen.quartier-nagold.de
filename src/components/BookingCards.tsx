@@ -1,15 +1,16 @@
 "use client";
 /**
- * Inline editing on the booking page: every card shows its data and an "Ändern" button.
- * While a card is open, the send actions (offer, confirmation, status) are locked so
- * nothing goes out with unsaved changes.
+ * Editing on the booking page: every card is always open and saves itself after a change.
+ * Until a change is stored, the send actions (offer, confirmation, status) are locked so
+ * nothing goes out with unsaved data.
  */
-import { createContext, startTransition, useActionState, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { createContext, startTransition, useActionState, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FormState } from "@/app/actions";
 import { ExtrasEditor } from "@/components/ExtrasEditor";
 import { formatDate, nightsBetween, nightsLabel, overlaps } from "@/lib/dates";
 import { calculateQuote, centsToInput, extraMultiplier, formatMoney, parseMoney } from "@/lib/pricing";
-import { BLOCKING_STATUSES, PAYMENT_LABEL, STATUS_LABEL, type Apartment, type BookingExtra, type BookingStatus, type Extra, type PaymentStatus, type Rate, type Season } from "@/lib/types";
+import { BLOCKING_STATUSES, bookingPath, PAYMENT_LABEL, STATUS_LABEL, type Apartment, type BookingExtra, type BookingStatus, type Extra, type PaymentStatus, type Rate, type Season } from "@/lib/types";
 import type { Occupied } from "@/components/BookingEditor";
 
 type Action = (prev: FormState, fd: FormData) => Promise<FormState>;
@@ -41,85 +42,70 @@ export function EditLock({ children }: { children: ReactNode }) {
   const locked = open.size > 0;
   return (
     <fieldset disabled={locked} className="locked">
-      {locked && <p className="alert alert-warning small" style={{ marginBottom: 10 }}>Bitte zuerst die offenen Änderungen speichern oder abbrechen.</p>}
+      {locked && <p className="alert alert-warning small" style={{ marginBottom: 10 }}>Eine Änderung ist noch nicht gespeichert. Bitte kurz warten oder den Fehler in der Karte beheben.</p>}
       {children}
     </fieldset>
   );
 }
 
-export function EditCard({ id, title, badge, view, action, bookingId, editable = true, children }: {
-  id: string; title: string; badge?: ReactNode; view: ReactNode; action: Action; bookingId: number; editable?: boolean; children: ReactNode;
+/**
+ * A card whose fields are always open. Any change is saved by itself after a short pause
+ * (no Save button). Until it is stored, the send buttons on the page stay locked.
+ */
+export function AutoCard({ id, title, badge, action, bookingId, children, footer }: {
+  id: string; title: string; badge?: ReactNode; action: Action; bookingId: number; children: ReactNode;
+  /** Shown below the fields, outside the form (may contain its own forms). */
+  footer?: ReactNode;
 }) {
   const { setOpen } = useContext(EditCtx);
-  const [editing, setEditing] = useState(false);
-  const [flash, setFlash] = useState("");
+  const ref = useRef<HTMLFormElement>(null);
+  const [changes, setChanges] = useState(0);
   const [state, formAction, pending] = useActionState<FormState, FormData>(action, {});
 
-  const toggle = useCallback((on: boolean) => {
-    setEditing(on);
-    setOpen(id, on);
-    if (on) setFlash("");
-  }, [id, setOpen]);
-
-  // Links like /buchungen/12#preis open the card directly.
   useEffect(() => {
-    if (!editable) return;
-    const check = () => { if (window.location.hash === `#${id}`) toggle(true); };
-    const t = setTimeout(check, 0);
-    window.addEventListener("hashchange", check);
-    return () => { clearTimeout(t); window.removeEventListener("hashchange", check); };
-  }, [id, editable, toggle]);
-
-  useEffect(() => {
-    if (!state.ok) return;
-    const t = setTimeout(() => { toggle(false); setFlash(state.ok ?? ""); }, 0);
+    if (!changes) return;
+    const t = setTimeout(() => {
+      if (!ref.current) return;
+      const fd = new FormData(ref.current);
+      setChanges(0);
+      startTransition(() => formAction(fd));
+    }, 800);
     return () => clearTimeout(t);
-  }, [state, toggle]);
+  }, [changes, formAction]);
+
+  const unsaved = changes > 0 || pending || !!state.error;
+  useEffect(() => { setOpen(id, unsaved); }, [id, unsaved, setOpen]);
 
   return (
-    <section className={`card${editing ? " card-editing" : ""}`} id={id}>
+    <section className="card" id={id}>
       <div className="card-head">
         <h2>{title}</h2>
         {badge}
-        {editable && !editing && (
-          <button type="button" className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={() => toggle(true)}>Ändern</button>
-        )}
+        <span className="muted small" role="status" style={{ marginLeft: "auto" }}>
+          {changes > 0 || pending ? "Speichern …" : state.error ? "Nicht gespeichert" : state.ok ? "Gespeichert" : ""}
+        </span>
       </div>
-      {editing ? (
-        <form
-          className="card-body stack"
-          noValidate
-          aria-busy={pending || undefined}
-          onSubmit={(e) => {
-            // Manual submit so a failed save keeps what was typed.
-            e.preventDefault();
-            const fd = new FormData(e.currentTarget);
-            startTransition(() => formAction(fd));
-          }}
-        >
-          <input type="hidden" name="id" value={bookingId} />
-          {children}
-          {state.error && (
-            <div className="alert alert-error" role="alert">
-              {state.error}
-              {state.fieldErrors && Object.keys(state.fieldErrors).length > 0 && (
-                <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-                  {[...new Set(Object.values(state.fieldErrors))].map((m) => <li key={m}>{m}</li>)}
-                </ul>
-              )}
-            </div>
-          )}
-          <div className="row">
-            <button className="btn btn-primary" disabled={pending}>{pending ? "Speichern …" : "Speichern"}</button>
-            <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => toggle(false)}>Abbrechen</button>
+      <form
+        ref={ref}
+        className="card-body stack"
+        noValidate
+        onChange={() => setChanges((n) => n + 1)}
+        onSubmit={(e) => { e.preventDefault(); setChanges((n) => n + 1); }}
+      >
+        <input type="hidden" name="id" value={bookingId} />
+        {children}
+        {state.error && (
+          <div className="alert alert-error" role="alert">
+            {state.error}
+            {state.fieldErrors && Object.keys(state.fieldErrors).length > 0 && (
+              <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                {[...new Set(Object.values(state.fieldErrors))].map((m) => <li key={m}>{m}</li>)}
+              </ul>
+            )}
           </div>
-        </form>
-      ) : (
-        <div className="card-body stack">
-          {flash && <p className="alert alert-success small" role="status">{flash}</p>}
-          {view}
-        </div>
-      )}
+        )}
+      </form>
+      {footer && <div className="card-body stack" style={{ paddingTop: 0 }}>{footer}</div>}
     </section>
   );
 }
@@ -174,7 +160,7 @@ export function StayFields({ booking, apartments, rates, seasons, occupied }: Pr
             : <span style={{ color: "var(--success)" }}> · {apt.name} ist frei</span>)}
           {apt && nights < apt.minNights && <span style={{ color: "var(--warning)" }}> · unter dem Mindestaufenthalt von {apt.minNights} Nächten</span>}
           {apt && guests > apt.maxGuests && <span style={{ color: "var(--warning)" }}> · mehr Personen als vorgesehen ({apt.maxGuests})</span>}
-          {apt && <> · Preis neu: <b className="num">{formatMoney(quote.totalCents)}</b></>}
+          {apt && <> · Preis: <b className="num">{formatMoney(quote.totalCents)}</b></>}
         </p>
       )}
     </div>
@@ -187,17 +173,36 @@ export type StayPart = {
 };
 
 /** Several Quartiere in one request: shared dates, one row per Quartier with persons and price. */
-export function GroupStayFields({ arrival: a0, departure: d0, parts, current, apartments, rates, seasons, occupied }: Pricing & {
-  arrival: string; departure: string; parts: StayPart[]; current: number;
+export function GroupStayFields({ arrival: a0, departure: d0, parts, current, apartments, rates, seasons, occupied, removeAction }: Pricing & {
+  arrival: string; departure: string; parts: StayPart[]; current: number; removeAction: Action;
 }) {
+  const [removing, setRemoving] = useState<number | null>(null);
+  const [removeError, setRemoveError] = useState("");
+  const remove = (id: number) => {
+    setRemoving(id);
+    setRemoveError("");
+    const fd = new FormData();
+    fd.set("id", String(id));
+    startTransition(async () => {
+      const r = await removeAction({}, fd);
+      if (r.error) setRemoveError(r.error);
+      setRemoving(null);
+    });
+  };
   const [arrival, setArrival] = useState(a0);
   const [departure, setDeparture] = useState(d0);
-  const [rows, setRows] = useState(parts.map((p) => ({ id: p.id, apartmentId: p.apartmentId, guests: p.guests })));
+  // Local edits on top of the stored parts, so added or removed parts show up right away.
+  type Edit = { apartmentId: number | null; guests: number };
+  const [edits, setEdits] = useState<Record<number, Edit>>({});
+  const rows = parts.map((p) => ({ id: p.id, ...(edits[p.id] ?? { apartmentId: p.apartmentId, guests: p.guests }) }));
   const nights = nightsBetween(arrival, departure);
   const ids = new Set(parts.map((p) => p.id));
   const busyFor = (aptId: number) =>
     nights > 0 ? occupied.filter((o) => o.apartmentId === aptId && !(o.bookingId && ids.has(o.bookingId)) && overlaps(arrival, departure, o.start, o.end)) : [];
-  const set = (id: number, patch: Partial<{ apartmentId: number | null; guests: number }>) => setRows((r) => r.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const set = (id: number, patch: Partial<Edit>) => setEdits((e) => {
+    const p = parts.find((x) => x.id === id)!;
+    return { ...e, [id]: { ...(e[id] ?? { apartmentId: p.apartmentId, guests: p.guests }), ...patch } };
+  });
   const closed = (s: BookingStatus) => s === "declined" || s === "cancelled";
   const quotes = new Map(parts.map((p) => {
     const row = rows.find((r) => r.id === p.id)!;
@@ -223,7 +228,7 @@ export function GroupStayFields({ arrival: a0, departure: d0, parts, current, ap
           if (closed(p.status)) {
             return (
               <div key={p.id} className="group-item">
-                <div className="row small" style={{ gap: 8 }}><b>{i + 1}.</b> {p.ref} <span className="muted">{STATUS_LABEL[p.status]}, wird nicht geändert</span></div>
+                <div className="row small" style={{ gap: 8 }}><b>{i + 1}.</b> <Link href={bookingPath(p)}>{p.ref}</Link> <span className="muted">{STATUS_LABEL[p.status]}, wird nicht geändert</span></div>
               </div>
             );
           }
@@ -249,6 +254,16 @@ export function GroupStayFields({ arrival: a0, departure: d0, parts, current, ap
                 <span className="small muted">Pers.</span>
                 <b className="num small" style={{ marginLeft: "auto" }}>{apt || p.priceOverrideCents != null ? formatMoney(quote.totalCents) : "–"}</b>
               </div>
+              <div className="row small" style={{ gap: 8 }}>
+                {p.id === current ? <span className="muted">diese Seite</span> : <Link href={bookingPath(p)}>{p.ref}</Link>}
+                {p.status !== "request" && <span className="muted">{STATUS_LABEL[p.status]}</span>}
+                <span className="spacer" />
+                {i > 0 && p.id !== current && p.status === "request" && (
+                  <button type="button" className="btn-link danger" disabled={removing != null} onClick={() => remove(p.id)}>
+                    {removing === p.id ? "Entfernen …" : "Entfernen"}
+                  </button>
+                )}
+              </div>
               {(busy.length > 0 || dup || (apt && row.guests > apt.maxGuests)) && (
                 <span className="small" style={{ color: busy.length || dup ? "var(--danger)" : "var(--warning)" }}>
                   {busy.length ? `Belegt: ${busyText(busy)}` : dup ? "Dieses Quartier ist schon in einem anderen Teil gewählt." : `${apt?.name} ist nur für ${apt?.maxGuests} Pers. vorgesehen.`}
@@ -259,9 +274,10 @@ export function GroupStayFields({ arrival: a0, departure: d0, parts, current, ap
         })}
         <div className="row small" style={{ justifyContent: "space-between" }}>
           <span className="muted">{nights > 0 ? nightsLabel(nights) : "Zeitraum prüfen"} · {rows.reduce((t, r) => t + (r.guests || 0), 0)} Personen</span>
-          <span>Gesamt neu <b className="num">{formatMoney(total)}</b></span>
+          <span>Gesamt <b className="num">{formatMoney(total)}</b></span>
         </div>
       </div>
+      {removeError && <p className="alert alert-error small" role="alert">{removeError}</p>}
       <p className="muted small" style={{ margin: 0 }}>Zusatzleistungen und manuelle Preise stehen in den eigenen Karten auf der Seite des jeweiligen Teils.</p>
     </div>
   );
@@ -320,19 +336,46 @@ export function PriceFields({ booking, rates, seasons }: {
   );
 }
 
-/** Extras of one booking (Endreinigung, Bettwäsche …), from the catalog or custom. */
-export function ExtrasFields({ booking, catalog }: {
-  booking: { arrival: string; departure: string; guests: number; extras: BookingExtra[] }; catalog: Extra[];
+/**
+ * Extras of one booking (Endreinigung, Bettwäsche …), always open: every change is saved
+ * right away (short delay while typing). Offer and confirmation wait until it is saved.
+ */
+export function ExtrasLive({ bookingId, booking, catalog, action }: {
+  bookingId: number; booking: { arrival: string; departure: string; guests: number; extras: BookingExtra[] }; catalog: Extra[]; action: Action;
 }) {
-  const [extras, setExtras] = useState<BookingExtra[]>(booking.extras);
+  const { setOpen } = useContext(EditCtx);
+  const [extras, setExtrasState] = useState<BookingExtra[]>(booking.extras);
+  const [dirty, setDirty] = useState(false);
+  const [state, formAction, pending] = useActionState<FormState, FormData>(action, {});
+  const setExtras = (f: (list: BookingExtra[]) => BookingExtra[]) => { setExtrasState(f); setDirty(true); };
+
+  useEffect(() => {
+    if (!dirty) return;
+    const t = setTimeout(() => {
+      const fd = new FormData();
+      fd.set("id", String(bookingId));
+      fd.set("extras", JSON.stringify(extras));
+      setDirty(false);
+      startTransition(() => formAction(fd));
+    }, 600);
+    return () => clearTimeout(t);
+  }, [extras, dirty, bookingId, formAction]);
+
+  // Lock the send buttons until the change is stored.
+  useEffect(() => { setOpen("extras", dirty || pending); }, [dirty, pending, setOpen]);
+
   const nights = nightsBetween(booking.arrival, booking.departure);
   const sum = extras.reduce((t, e) => t + e.priceCents * e.quantity * extraMultiplier(e.unit, Math.max(0, nights), Math.max(1, booking.guests)), 0);
+  const status = dirty || pending ? "Speichern …" : state.error ? "" : state.ok ? "Gespeichert" : "";
   return (
-    <>
-      <input type="hidden" name="extras" value={JSON.stringify(extras)} />
+    <div className="stack" style={{ gap: 12 }}>
       {catalog.length === 0 && <p className="muted small" style={{ margin: 0 }}>Feste Leistungen mit Preis lassen sich unter „Preise & Extras“ anlegen. Hier geht auch eine eigene Leistung.</p>}
       <ExtrasEditor extras={extras} setExtras={setExtras} catalog={catalog} nights={nights} guests={booking.guests} />
-      {extras.length > 0 && <p className="small" style={{ margin: 0, textAlign: "right" }}>Zusatzleistungen gesamt <b className="num">{formatMoney(sum)}</b></p>}
-    </>
+      {state.error && <p className="alert alert-error small" role="alert">{state.error}</p>}
+      <div className="row small" style={{ justifyContent: "space-between" }}>
+        <span className="muted" role="status">{status}</span>
+        {extras.length > 0 && <span>Zusatzleistungen gesamt <b className="num">{formatMoney(sum)}</b></span>}
+      </div>
+    </div>
   );
 }

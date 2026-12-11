@@ -73,7 +73,7 @@ export function StatusActions({ id, status, guests, apartmentId, apartments, off
               <input type="hidden" name="apartmentId" value={selected} />
               {!current && (
                 <p className="small muted" style={{ margin: 0 }}>
-                  {apartmentId ? "Das gewählte Quartier ist im Zeitraum belegt. " : "Noch kein Quartier zugeteilt. "}Bitte oben bei „Aufenthalt“ auf „Ändern“ klicken und ein freies Quartier wählen.
+                  {apartmentId ? "Das gewählte Quartier ist im Zeitraum belegt. " : "Noch kein Quartier zugeteilt. "}Bitte oben bei „Aufenthalt“ ein freies Quartier wählen.
                 </p>
               )}
             </>

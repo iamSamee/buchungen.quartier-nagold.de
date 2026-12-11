@@ -14,7 +14,7 @@ import { ApartmentDot, StatusBadge } from "./ui";
 
 type Member = BookingRow;
 
-export function GroupPanel({ current, members, rooms }: { current: number; members: Member[]; rooms: number }) {
+export function GroupPanel({ current, members, rooms, list = true }: { current: number; members: Member[]; rooms: number; list?: boolean }) {
   const lead = members[0];
   const open = members.some((m) => m.status === "request");
   const apartments = listApartments();
@@ -34,7 +34,7 @@ export function GroupPanel({ current, members, rooms }: { current: number; membe
         </ActionForm>
       )}
 
-      {members.length > 1 && (
+      {list && members.length > 1 && (
         <div className="group-list">
           {members.map((m, i) => {
             const apt = apartments.find((a) => a.id === m.apartmentId);

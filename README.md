@@ -137,7 +137,7 @@ Monteuren), wird die Anfrage beim Eingang automatisch aufgeteilt: pro Quartier e
 eigene Anfrage (gleicher Gast, gleicher Zeitraum, Personen verteilt, mindestens 1 je
 Quartier), alle in einer Gruppe. Ältere Anfragen: **In 4 Quartiere aufteilen**.
 **+ Weiteres Quartier** geht auch bei telefonischen Anfragen. Auf der Buchungsseite
-bei „Aufenthalt & Quartiere“ auf **Ändern** klicken und jedem Teil ein Quartier und
+bei „Aufenthalt & Quartiere“ jedem Teil ein Quartier und
 die Personen geben.
 
 - Ein Angebot für alle: jedes Quartier mit Preis, dazu Gesamtpreis und Kaution.
@@ -149,8 +149,11 @@ die Personen geben.
 
 ## Buchung ändern
 
-Es gibt keine eigene Bearbeiten-Seite mehr. Auf der Buchungsseite hat jede Karte
-einen Button **Ändern** und ein eigenes **Speichern**:
+Es gibt keine eigene Bearbeiten-Seite und keine Speichern-Buttons. Auf der
+Buchungsseite sind alle Karten offen; jede Änderung wird nach einer kurzen Pause
+automatisch gespeichert (oben rechts in der Karte steht „Speichern …“ bzw.
+„Gespeichert“). Ist eine Angabe ungültig, z. B. eine unvollständige E-Mail, zeigt die
+Karte den Fehler und speichert erst, wenn er behoben ist.
 
 | Karte | Inhalt | Bei mehreren Quartieren |
 |---|---|---|
@@ -160,9 +163,9 @@ einen Button **Ändern** und ein eigenes **Speichern**:
 | Preis & Zahlung | Manueller Preis, Zahlstatus, Bezahlt, Kaution | Pro Teil |
 | Zugangscodes | Codes für die Buchungsbestätigung | Pro Teil |
 
-Solange eine Karte offen ist, sind Angebot, Bestätigung und Status gesperrt, damit
-nichts mit ungespeicherten Änderungen rausgeht. Links mit `#aufenthalt`, `#gast`,
-`#extras`, `#preis` oder `#zugangscodes` öffnen die Karte direkt.
+Bis eine Änderung gespeichert ist, sind Angebot, Bestätigung und Status gesperrt,
+damit nichts mit ungespeicherten Daten rausgeht. Links mit `#aufenthalt`, `#gast`,
+`#extras`, `#preis` oder `#zugangscodes` springen zur Karte.
 
 Offene und abgelehnte Anfragen haben die Adresse `/anfragen/…` (Menü „Anfragen“).
 Sobald eine Anfrage reserviert oder bestätigt ist, liegt sie unter `/buchungen/…`.

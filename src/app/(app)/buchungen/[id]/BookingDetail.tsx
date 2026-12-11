@@ -2,23 +2,22 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { requireBookings } from "@/lib/auth";
 import { canSee, isAdmin } from "@/lib/permissions";
-import { formatDate, formatDateTime, nightsBetween, nightsLabel } from "@/lib/dates";
-import { calculateQuote, extraMultiplier, formatMoney } from "@/lib/pricing";
-import { getBooking, groupMembers, guestName, listApartments, listEvents, listRates, listSeasons } from "@/lib/repo";
+import { formatDate, formatDateTime } from "@/lib/dates";
+import { formatMoney } from "@/lib/pricing";
+import { getBooking, groupMembers, guestName, listEvents } from "@/lib/repo";
 import { availabilityFor, editorData } from "@/lib/view";
 import { invoicesForBooking } from "@/lib/invoices";
-import { bookingPath, EXTRA_UNIT_LABEL, INVOICE_STATUS_LABEL } from "@/lib/types";
-import { addNote, removeBooking, saveCodesAction, saveExtrasAction, saveGuestAction, savePriceAction, saveStayAction, sendCleaningJobAction, sendConfirmationAction, sendOfferAction } from "@/app/actions";
+import { bookingPath, INVOICE_STATUS_LABEL } from "@/lib/types";
+import { addNote, removeBooking, removeGroupMemberAction, saveCodesAction, saveExtrasAction, saveGuestAction, savePriceAction, saveStayAction, sendCleaningJobAction, sendConfirmationAction, sendOfferAction } from "@/app/actions";
 import { buildGroupOffer, offerBox, offerDraft, offerLead, OFFER_TOKEN } from "@/lib/offers";
 import { CODES_TOKEN, confirmationDraft } from "@/lib/confirmation";
 import { guestFolderInfo } from "@/lib/guestFolder";
-import { ApartmentDot, PageHead, PaymentBadge, StatusBadge } from "@/components/ui";
+import { PageHead, PaymentBadge, StatusBadge } from "@/components/ui";
 import { StatusActions } from "@/components/StatusActions";
 import { GroupPanel } from "@/components/GroupPanel";
 import { ActionForm, ConfirmButton, ResendGuardButton } from "@/components/forms";
-import { EditCard, EditLock, EditProvider, ExtrasFields, GroupStayFields, PriceFields, StayFields } from "@/components/BookingCards";
+import { AutoCard, EditLock, EditProvider, ExtrasLive, GroupStayFields, PriceFields, StayFields } from "@/components/BookingCards";
 
-const TYPE_LABEL: Record<string, string> = { private: "Privat", company: "Firma", longstay: "Langzeit" };
 
 export type DetailSearch = { gespeichert?: string; angebot?: string; angebotFehler?: string };
 
@@ -46,9 +45,6 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
   const group = b.status === "request" && isLead ? buildGroupOffer(b) : null;
   const offerPreview = group?.offer ?? null;
   const offerText = offerPreview ? offerDraft(b, offerPreview) : null;
-  const apt = listApartments().find((a) => a.id === b.apartmentId);
-  const nights = nightsBetween(b.arrival, b.departure);
-  const quote = calculateQuote({ ...b, rates: listRates(), seasons: listSeasons() });
   const events = listEvents(b.id);
   const outstanding = Math.max(0, b.totalCents - b.paidCents);
   const invoices = invoicesForBooking(lead.id);
@@ -85,27 +81,16 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
 
       <div className="grid-3">
         <div className="stack">
-          <EditCard
+          <AutoCard
             id="aufenthalt"
             title={isGroup ? `Aufenthalt & Quartiere (${members.length})` : "Aufenthalt & Quartier"}
             badge={isGroup ? <span className="muted small">eine Anfrage, ein Angebot, eine Rechnung</span> : undefined}
             action={saveStayAction}
             bookingId={b.id}
-            view={
+            footer={
               <>
-                <dl className="dl">
-                  <dt>Zeitraum</dt>
-                  <dd><b>{formatDate(b.arrival)} – {formatDate(b.departure)}</b> · {nightsLabel(nights)}</dd>
-                  {!isGroup && (
-                    <>
-                      <dt>Quartier</dt>
-                      <dd>{apt ? <span className="row" style={{ gap: 6 }}><ApartmentDot color={apt.color} />{apt.name}</span> : <span className="muted">Noch nicht zugeteilt</span>}</dd>
-                      <dt>Personen</dt>
-                      <dd>{b.guests}</dd>
-                    </>
-                  )}
-                  {b.status === "confirmed" && b.apartmentId && (
-                    <>
+                {b.status === "confirmed" && b.apartmentId && (
+                  <dl className="dl">
                       <dt>Reinigung</dt>
                       <dd>
                         {b.cleaningDoneAt ? (
@@ -122,21 +107,20 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
                           </ActionForm>
                         )}
                       </dd>
-                    </>
-                  )}
-                </dl>
-                {(isGroup || b.status === "request") && <EditLock><GroupPanel current={b.id} members={members} rooms={lead.rooms} /></EditLock>}
+                  </dl>
+                )}
+                {(isGroup || b.status === "request") && <EditLock><GroupPanel current={b.id} members={members} rooms={lead.rooms} list={false} /></EditLock>}
               </>
             }
           >
             {isGroup ? (
-              <GroupStayFields {...pricing} arrival={b.arrival} departure={b.departure} current={b.id}
+              <GroupStayFields {...pricing} arrival={b.arrival} departure={b.departure} current={b.id} removeAction={removeGroupMemberAction}
                 parts={members.map((m) => ({ id: m.id, ref: m.ref, status: m.status, apartmentId: m.apartmentId, guests: m.guests, extras: m.extras, priceOverrideCents: m.priceOverrideCents }))} />
             ) : (
               <StayFields {...pricing}
                 booking={{ id: b.id, status: b.status, arrival: b.arrival, departure: b.departure, guests: b.guests, apartmentId: b.apartmentId, extras: b.extras, priceOverrideCents: b.priceOverrideCents }} />
             )}
-          </EditCard>
+          </AutoCard>
 
           {!(isGroup && b.status === "request") && (
             <section className="card">
@@ -150,24 +134,13 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
             </section>
           )}
 
-          <EditCard
-            id="extras"
-            title={isGroup ? "Zusatzleistungen (dieser Teil)" : "Zusatzleistungen"}
-            action={saveExtrasAction}
-            bookingId={b.id}
-            view={b.extras.length ? (
-              <div className="price-lines">
-                {b.extras.map((e, i) => (
-                  <div key={i} className="price-line small">
-                    <span>{e.quantity > 1 ? `${e.quantity} × ` : ""}{e.name} <span className="muted">{formatMoney(e.priceCents)} {EXTRA_UNIT_LABEL[e.unit]}</span></span>
-                    <span className="num nowrap">{formatMoney(e.priceCents * e.quantity * extraMultiplier(e.unit, Math.max(0, nights), Math.max(1, b.guests)))}</span>
-                  </div>
-                ))}
-              </div>
-            ) : <p className="muted small" style={{ margin: 0 }}>Keine. Über „Ändern“ hinzufügen, z. B. Endreinigung oder Bettwäsche.</p>}
-          >
-            <ExtrasFields catalog={ed.catalog} booking={{ arrival: b.arrival, departure: b.departure, guests: b.guests, extras: b.extras }} />
-          </EditCard>
+          <section className="card" id="extras">
+            <div className="card-head"><h2>{isGroup ? "Zusatzleistungen (dieser Teil)" : "Zusatzleistungen"}</h2></div>
+            <div className="card-body">
+              <ExtrasLive key={b.id} bookingId={b.id} action={saveExtrasAction} catalog={ed.catalog}
+                booking={{ arrival: b.arrival, departure: b.departure, guests: b.guests, extras: b.extras }} />
+            </div>
+          </section>
 
           {(b.status === "request" || b.offerSentAt) && (
             <section className="card" id="angebot">
@@ -270,40 +243,18 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
             </div>
           </section>
 
-          <EditCard
+          <AutoCard
             id="gast"
             title="Gast"
             action={saveGuestAction}
             bookingId={b.id}
-            view={
-              <>
-                <dl className="dl">
-                  <dt>Name</dt>
-                  <dd>{`${b.salutation} ${b.firstName} ${b.lastName}`.trim() || "–"}</dd>
-                  {b.company && (<><dt>Firma</dt><dd>{b.company}</dd></>)}
-                  {b.vatId && (<><dt>USt-IdNr.</dt><dd>{b.vatId}</dd></>)}
-                  <dt>E-Mail</dt>
-                  <dd>{b.email ? <a href={`mailto:${b.email}?subject=${encodeURIComponent(`Ihre Anfrage ${b.ref} – Quartier Nagold`)}`}>{b.email}</a> : "–"}</dd>
-                  <dt>Telefon</dt>
-                  <dd>{b.phone ? <a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a> : "–"}</dd>
-                  {b.inquiryType && (<><dt>Art</dt><dd>{TYPE_LABEL[b.inquiryType] ?? b.inquiryType}</dd></>)}
-                  {b.source && (<><dt>Quelle</dt><dd>{b.source}</dd></>)}
-                  {b.billingAddress && (<><dt>Rechnungsadresse</dt><dd style={{ whiteSpace: "pre-line" }}>{b.billingAddress}</dd></>)}
-                </dl>
-                {b.message && (
-                  <div>
-                    <p className="label" style={{ marginBottom: 6 }}>Nachricht</p>
-                    <p className="message">{b.message}</p>
-                  </div>
-                )}
-                {b.notes && (
-                  <div>
-                    <p className="label" style={{ marginBottom: 6 }}>Interne Notizen</p>
-                    <p className="message" style={{ background: "var(--warning-soft)", borderColor: "#fedf89" }}>{b.notes}</p>
-                  </div>
-                )}
-              </>
-            }
+            footer={(b.email || b.phone) ? (
+              <p className="small" style={{ margin: 0 }}>
+                {b.email && <a href={`mailto:${b.email}?subject=${encodeURIComponent(`Ihre Anfrage ${b.ref} – Quartier Nagold`)}`}>E-Mail schreiben</a>}
+                {b.email && b.phone && " · "}
+                {b.phone && <a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>Anrufen</a>}
+              </p>
+            ) : undefined}
           >
             {isGroup && <p className="muted small" style={{ margin: 0 }}>Gilt für alle {members.length} Quartiere dieser Anfrage. Die internen Notizen nur für diesen Teil.</p>}
             <div className="form-grid">
@@ -356,7 +307,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
                 <textarea id="g-notes" name="notes" className="textarea" rows={3} defaultValue={b.notes} placeholder="Nur für Sie sichtbar" />
               </div>
             </div>
-          </EditCard>
+          </AutoCard>
 
           <section className="card">
             <div className="card-head"><h2>Verlauf</h2></div>
@@ -383,48 +334,31 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
         </div>
 
         <div className="stack">
-          <EditCard
+          <AutoCard
             id="preis"
             title="Preis & Zahlung"
             badge={<span style={{ marginLeft: "auto" }}><PaymentBadge status={b.paymentStatus} /></span>}
             action={savePriceAction}
             bookingId={b.id}
-            view={
-              <>
-                <div className="price-lines">
-                  {quote.lines.length === 0 && <p className="muted small">Kein Preis berechnet. Bitte Quartier zuteilen oder den Preis manuell festlegen.</p>}
-                  {quote.lines.map((l, i) => (
-                    <div key={i} className="price-line small"><span>{l.label}</span><span className="num nowrap">{formatMoney(l.cents)}</span></div>
-                  ))}
-                  <div className="price-total"><span>Gesamt{isGroup ? " (dieser Teil)" : ""}</span><span className="num">{formatMoney(b.totalCents)}</span></div>
-                  {quote.totalCents !== b.totalCents && (
-                    <p className="alert alert-info small">
-                      Mit den aktuellen Preisen wären es {formatMoney(quote.totalCents)}. Der gespeicherte Betrag ändert sich erst beim nächsten Speichern.
-                    </p>
-                  )}
-                </div>
-                <dl className="dl">
-                  <dt>Bezahlt</dt>
-                  <dd className="num">{formatMoney(b.paidCents)}</dd>
-                  <dt>Offen</dt>
-                  <dd className="num" style={{ color: outstanding > 0 ? "var(--danger)" : undefined, fontWeight: 600 }}>{formatMoney(outstanding)}</dd>
-                  <dt>Kaution</dt>
-                  <dd className="num">{formatMoney(b.depositCents)}</dd>
-                </dl>
-              </>
+            footer={
+              <dl className="dl">
+                <dt>Gespeichert</dt>
+                <dd className="num">{formatMoney(b.totalCents)}</dd>
+                <dt>Offen</dt>
+                <dd className="num" style={{ color: outstanding > 0 ? "var(--danger)" : undefined, fontWeight: 600 }}>{formatMoney(outstanding)}</dd>
+              </dl>
             }
           >
             <PriceFields rates={ed.rates} seasons={ed.seasons}
               booking={{ arrival: b.arrival, departure: b.departure, guests: b.guests, apartmentId: b.apartmentId, extras: b.extras, priceOverrideCents: b.priceOverrideCents,
                 paymentStatus: b.paymentStatus, paidCents: b.paidCents, depositCents: b.depositCents }} />
-          </EditCard>
+          </AutoCard>
 
-          <EditCard
+          <AutoCard
             id="zugangscodes"
             title="Zugangscodes"
             action={saveCodesAction}
             bookingId={b.id}
-            view={b.accessCodes ? <p style={{ whiteSpace: "pre-line", margin: 0 }}><b>{b.accessCodes}</b></p> : <p className="muted small" style={{ margin: 0 }}>Noch nicht eingetragen</p>}
           >
             <div className="field">
               <label htmlFor="z-codes">Codes</label>
@@ -432,7 +366,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
                 placeholder={"z. B. Haustür: 1234\nSchlüsselbox: 5678"} autoComplete="off" spellCheck={false} />
               <span className="muted small">Gehen mit der Buchungsbestätigung an den Gast. Ohne Codes kann keine Bestätigung gesendet werden.</span>
             </div>
-          </EditCard>
+          </AutoCard>
 
           {invoicesAllowed && <section className="card">
             <div className="card-head"><h2>Rechnungen</h2></div>
