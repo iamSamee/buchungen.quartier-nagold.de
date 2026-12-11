@@ -1,23 +1,22 @@
 /**
- * Several Quartiere in one request (booking group): one row per Quartier with its own
- * Quartier picker, persons and price, plus "add Quartier" and confirm / decline for all.
+ * Several Quartiere in one request (booking group): one row per Quartier with persons and
+ * price, plus "add Quartier" and confirm / decline for all. Quartier and persons are
+ * changed in the "Aufenthalt & Quartiere" card.
  * Server component; the forms post to server actions.
  */
 import Link from "next/link";
-import { addGroupMemberAction, assignApartmentAction, groupStatusAction, removeGroupMemberAction, splitGroupAction } from "@/app/actions";
+import { addGroupMemberAction, groupStatusAction, removeGroupMemberAction, splitGroupAction } from "@/app/actions";
 import { formatMoney } from "@/lib/pricing";
-import { availabilityFor } from "@/lib/view";
-import type { BookingRow } from "@/lib/repo";
+import { listApartments, type BookingRow } from "@/lib/repo";
 import { ActionForm } from "./forms";
-import { AutoSubmitSelect } from "./AutoSubmitSelect";
-import { StatusBadge } from "./ui";
+import { ApartmentDot, StatusBadge } from "./ui";
 
 type Member = BookingRow;
 
 export function GroupPanel({ current, members, rooms }: { current: number; members: Member[]; rooms: number }) {
   const lead = members[0];
   const open = members.some((m) => m.status === "request");
-  const used = new Map(members.filter((m) => m.apartmentId).map((m) => [m.apartmentId as number, m.id]));
+  const apartments = listApartments();
   const total = members.filter((m) => !["declined", "cancelled"].includes(m.status)).reduce((t, m) => t + m.totalCents, 0);
 
   return (
@@ -37,7 +36,7 @@ export function GroupPanel({ current, members, rooms }: { current: number; membe
       {members.length > 1 && (
         <div className="group-list">
           {members.map((m, i) => {
-            const apartments = m.status === "request" ? availabilityFor(m.arrival, m.departure, m.id) : [];
+            const apt = apartments.find((a) => a.id === m.apartmentId);
             return (
               <div key={m.id} className={`group-item${m.id === current ? " current" : ""}`}>
                 <div className="row" style={{ gap: 8 }}>
@@ -48,34 +47,16 @@ export function GroupPanel({ current, members, rooms }: { current: number; membe
                   <span className="small">{m.guests} Pers.</span>
                   <b className="num small">{m.totalCents > 0 ? formatMoney(m.totalCents) : "–"}</b>
                 </div>
-                {m.status === "request" ? (
-                  <div className="row" style={{ gap: 6, alignItems: "flex-start" }}>
-                    <ActionForm action={assignApartmentAction} className="grow">
+                <div className="row small" style={{ gap: 6 }}>
+                  {apt ? <><ApartmentDot color={apt.color} /><span>{apt.name}</span></> : <span style={{ color: "var(--warning)" }}>Noch kein Quartier gewählt</span>}
+                  <span className="spacer" />
+                  {i > 0 && m.status === "request" && (
+                    <ActionForm action={removeGroupMemberAction}>
                       <input type="hidden" name="id" value={m.id} />
-                      <div className="row" style={{ gap: 6 }}>
-                        <AutoSubmitSelect key={m.apartmentId ?? "none"} name="apartmentId" className="select" defaultValue={m.apartmentId ?? ""} aria-label={`Quartier für Teil ${i + 1}`} required style={{ flex: 1, width: "auto" }}>
-                          <option value="">Bitte Quartier wählen …</option>
-                          {apartments.map((a) => {
-                            const elsewhere = used.has(a.id) && used.get(a.id) !== m.id;
-                            return (
-                              <option key={a.id} value={a.id} disabled={a.busy.length > 0 || elsewhere}>
-                                {a.name} – {a.busy.length ? "belegt" : elsewhere ? "schon in dieser Anfrage" : "frei"}
-                                {!a.busy.length && !elsewhere && a.offered.length ? ` · angeboten an ${a.offered.join(", ")}` : ""}
-                              </option>
-                            );
-                          })}
-                        </AutoSubmitSelect>
-                      </div>
+                      <button className="btn-link danger small" title="Dieses Quartier aus der Anfrage entfernen">Entfernen</button>
                     </ActionForm>
-                    {i > 0 && (
-                      <ActionForm action={removeGroupMemberAction}>
-                        <input type="hidden" name="id" value={m.id} />
-                        <button className="btn btn-sm" title="Dieses Quartier aus der Anfrage entfernen">Entfernen</button>
-                      </ActionForm>
-                    )}
-                  </div>
-                ) : null}
-                {m.status === "request" && <Link href={`/buchungen/${m.id}/bearbeiten`} className="small">Personen, Preis oder Extras ändern</Link>}
+                  )}
+                </div>
               </div>
             );
           })}

@@ -24,8 +24,10 @@ function StatusButton({ id, status, label, className, action }: {
   );
 }
 
-export function StatusActions({ id, status, guests, apartmentId, apartments, offerSentAt = null, hasEmail = true }: {
+export function StatusActions({ id, status, guests, apartmentId, apartments, offerSentAt = null, hasEmail = true, pick = true }: {
   id: number; status: BookingStatus; guests: number; apartmentId: number | null; apartments: AptAvailability[];
+  /** false: use the booking's own Quartier (chosen in the "Aufenthalt" card) instead of a picker. */
+  pick?: boolean;
   /** For requests: when the last offer went out (asks before sending again). */
   offerSentAt?: string | null; hasEmail?: boolean;
 }) {
@@ -38,7 +40,8 @@ export function StatusActions({ id, status, guests, apartmentId, apartments, off
   const open = status === "request" || status === "option";
   const free = apartments.filter((a) => a.busy.length === 0);
   const current = apartments.find((a) => a.id === apartmentId && a.busy.length === 0);
-  const [selected, setSelected] = useState<number | "">(current?.id ?? free[0]?.id ?? "");
+  const [picked, setSelected] = useState<number | "">(current?.id ?? free[0]?.id ?? "");
+  const selected = pick ? picked : current?.id ?? "";
   const sel = apartments.find((a) => a.id === selected);
 
   return (
@@ -46,25 +49,36 @@ export function StatusActions({ id, status, guests, apartmentId, apartments, off
       {open && (
         <form action={action} className="stack" style={{ gap: 8 }}>
           <input type="hidden" name="id" value={id} />
-          <div className="field">
-            <label htmlFor={`apt-${id}`}>Quartier zuteilen</label>
-            <select id={`apt-${id}`} name="apartmentId" className="select" value={selected} onChange={(e) => setSelected(e.target.value ? Number(e.target.value) : "")} required>
-              {free.length === 0 && <option value="">Kein Quartier frei</option>}
-              {apartments.map((a) => (
-                <option key={a.id} value={a.id} disabled={a.busy.length > 0}>
-                  {a.name}{a.notes ? ` (${a.notes})` : ""} – {a.busy.length ? "belegt" : "frei"}
-                  {!a.busy.length && a.offered.length ? ` · angeboten an ${a.offered.join(", ")}` : ""}
-                  {a.id === apartmentId && status === "option" ? " · reserviert" : ""}
-                </option>
-              ))}
-            </select>
-            <span className="small muted">
-              {free.length} von {apartments.length} Quartieren frei im Zeitraum
-              {sel && guests > sel.maxGuests && <span style={{ color: "var(--warning)" }}> · {sel.name} ist nur für {sel.maxGuests} Pers. vorgesehen</span>}
-              {sel && sel.offered.length > 0 && <span style={{ color: "var(--warning)" }}> · {sel.name} ist schon {sel.offered.join(", ")} angeboten (wer zuerst annimmt, bekommt es)</span>}
-            </span>
-          </div>
-          {free.length > 0 && (
+          {pick ? (
+            <div className="field">
+              <label htmlFor={`apt-${id}`}>Quartier zuteilen</label>
+              <select id={`apt-${id}`} name="apartmentId" className="select" value={selected} onChange={(e) => setSelected(e.target.value ? Number(e.target.value) : "")} required>
+                {free.length === 0 && <option value="">Kein Quartier frei</option>}
+                {apartments.map((a) => (
+                  <option key={a.id} value={a.id} disabled={a.busy.length > 0}>
+                    {a.name}{a.notes ? ` (${a.notes})` : ""} – {a.busy.length ? "belegt" : "frei"}
+                    {!a.busy.length && a.offered.length ? ` · angeboten an ${a.offered.join(", ")}` : ""}
+                    {a.id === apartmentId && status === "option" ? " · reserviert" : ""}
+                  </option>
+                ))}
+              </select>
+              <span className="small muted">
+                {free.length} von {apartments.length} Quartieren frei im Zeitraum
+                {sel && guests > sel.maxGuests && <span style={{ color: "var(--warning)" }}> · {sel.name} ist nur für {sel.maxGuests} Pers. vorgesehen</span>}
+                {sel && sel.offered.length > 0 && <span style={{ color: "var(--warning)" }}> · {sel.name} ist schon {sel.offered.join(", ")} angeboten (wer zuerst annimmt, bekommt es)</span>}
+              </span>
+            </div>
+          ) : (
+            <>
+              <input type="hidden" name="apartmentId" value={selected} />
+              {!current && (
+                <p className="small muted" style={{ margin: 0 }}>
+                  {apartmentId ? "Das gewählte Quartier ist im Zeitraum belegt. " : "Noch kein Quartier zugeteilt. "}Bitte oben bei „Aufenthalt“ auf „Ändern“ klicken und ein freies Quartier wählen.
+                </p>
+              )}
+            </>
+          )}
+          {(pick ? free.length > 0 : !!current) && (
             <div className="row" style={{ gap: 6 }} onClickCapture={(e) => setLast((e.target as HTMLElement).closest("[data-offer]") ? "offer" : "status")}>
               {status === "request" && (
                 <span data-offer style={{ display: "contents" }}>
@@ -85,7 +99,7 @@ export function StatusActions({ id, status, guests, apartmentId, apartments, off
             </div>
           )}
           {status === "request" && !hasEmail && <span className="small muted">Für ein Angebot fehlt die E-Mail-Adresse.</span>}
-          {apartments.some((a) => a.busy.length) && (
+          {pick && apartments.some((a) => a.busy.length) && (
             <details className="small">
               <summary className="muted" style={{ cursor: "pointer" }}>Belegte Quartiere anzeigen</summary>
               <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>

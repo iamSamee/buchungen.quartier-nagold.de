@@ -112,7 +112,7 @@ Optional: `"vatId"` (USt-IdNr. bei Firmenbuchungen, erscheint auf der Rechnung).
 
 Ablauf: Anfrage → Quartier wählen, bei Bedarf Preis oder Zusatzleistungen
 anpassen → **Angebot senden** (auf der Anfragen-Liste, der Buchungsseite oder
-beim Bearbeiten „Speichern & Angebot senden“). Der Gast bekommt eine E-Mail ohne
+beim Erfassen einer neuen Anfrage „Speichern & Angebot senden“). Der Gast bekommt eine E-Mail ohne
 PDF mit Quartier, Zeitraum, Preisübersicht und zwei Buttons: **Angebot annehmen**
 und **Ablehnen**. Die Buttons öffnen eine Seite (`/angebot`, signierter Link,
 ohne Login), auf der der Gast noch einmal tippt – Link-Scanner in Mailprogrammen
@@ -137,7 +137,8 @@ Monteuren), wird die Anfrage beim Eingang automatisch aufgeteilt: pro Quartier e
 eigene Anfrage (gleicher Gast, gleicher Zeitraum, Personen verteilt, mindestens 1 je
 Quartier), alle in einer Gruppe. Ältere Anfragen: **In 4 Quartiere aufteilen**.
 **+ Weiteres Quartier** geht auch bei telefonischen Anfragen. Auf der Buchungsseite
-unter „Quartiere“ jedem Teil ein Quartier wählen (wird sofort gespeichert).
+bei „Aufenthalt & Quartiere“ auf **Ändern** klicken und jedem Teil ein Quartier und
+die Personen geben.
 
 - Ein Angebot für alle: jedes Quartier mit Preis, dazu Gesamtpreis und Kaution.
   Gesendet wird von der ersten Anfrage der Gruppe (Hauptanfrage).
@@ -145,6 +146,24 @@ unter „Quartiere“ jedem Teil ein Quartier wählen (wird sofort gespeichert).
   nicht (belegt oder geändert), warten alle unter „Angenommen“; dann „Alle bestätigen“.
 - Kalender, Reinigung, Zugangscodes und Buchungsbestätigung bleiben pro Quartier.
 - Eine Rechnung für alle Quartiere der Gruppe (abgelegt bei der Hauptanfrage).
+
+## Buchung ändern
+
+Es gibt keine eigene Bearbeiten-Seite mehr. Auf der Buchungsseite hat jede Karte
+einen Button **Ändern** und ein eigenes **Speichern**:
+
+| Karte | Inhalt | Bei mehreren Quartieren |
+|---|---|---|
+| Aufenthalt & Quartiere | An-/Abreise, Personen, Quartier, mit Live-Preis und Belegung | Zeitraum für alle, Quartier und Personen je Teil |
+| Gast | Name, Firma, Kontakt, USt-IdNr., Rechnungsadresse, Notizen | Für alle Teile (Notizen nur für diesen) |
+| Preis & Zahlung | Manueller Preis, Zusatzleistungen, Zahlstatus, Bezahlt, Kaution | Pro Teil |
+| Zugangscodes | Codes für die Buchungsbestätigung | Pro Teil |
+
+Solange eine Karte offen ist, sind Angebot, Bestätigung und Status gesperrt, damit
+nichts mit ungespeicherten Änderungen rausgeht. Links mit `#aufenthalt`, `#gast`,
+`#preis` oder `#zugangscodes` öffnen die Karte direkt. Alte Links auf
+`/buchungen/…/bearbeiten` landen auf der Buchungsseite. Der Status wechselt über die
+Karte „Status“; neue Anfragen erfasst man weiter über **Anfrage erfassen**.
 
 ## Löschen
 

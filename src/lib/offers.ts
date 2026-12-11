@@ -111,7 +111,7 @@ export function buildGroupOffer(lead: B, validDays = getOfferSettings().validDay
     used.add(m.apartmentId);
     if (repo.findConflicts(m.apartmentId, m.arrival, m.departure, m.id).length)
       problems.push(`${one.apartment} ist in diesem Zeitraum inzwischen belegt. Bitte ein anderes wählen.`);
-    if (one.totalCents <= 0) problems.push(`Für ${one.apartment} ist kein Preis berechnet. Bitte Preis prüfen (Bearbeiten).`);
+    if (one.totalCents <= 0) problems.push(`Für ${one.apartment} ist kein Preis berechnet. Bitte bei „Preis & Zahlung“ prüfen.`);
     items.push({ bookingId: m.id, apartmentId: one.apartmentId, apartment: one.apartment, guests: one.guests, lines: one.lines, totalCents: one.totalCents, depositCents: one.depositCents });
   });
   if (problems.length) return { offer: null, problems };

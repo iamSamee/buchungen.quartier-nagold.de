@@ -8,6 +8,7 @@ import { appUrl, guestMailHtml, inviteEmail, resetEmail, reviewText, sendMail } 
 import { formatDate, isIsoDate, nightsBetween } from "@/lib/dates";
 import { formatMoney, parseMoney } from "@/lib/pricing";
 import * as repo from "@/lib/repo";
+import { db, transaction } from "@/lib/db";
 import * as invoices from "@/lib/invoices";
 import * as camp from "@/lib/campaigns";
 import * as guestFolder from "@/lib/guestFolder";
@@ -213,6 +214,144 @@ export async function saveBooking(_prev: FormState, fd: FormData): Promise<FormS
   redirect(`/buchungen/${bookingId}?gespeichert=1`);
 }
 
+// ---------------------------------------------------------------------------
+// Inline editing on the booking page: one action per card.
+
+const GONE: FormState = { error: "Diese Buchung gibt es nicht mehr." };
+const CHECK = "Bitte die Angaben prüfen.";
+const isClosed = (s: BookingStatus) => s === "declined" || s === "cancelled";
+
+/** Aufenthalt & Quartiere: dates for all parts of a request, Quartier and persons per part. */
+export async function saveStayAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const b = repo.getBooking(int(fd, "id"));
+  if (!b) return GONE;
+  const arrival = str(fd, "arrival", 10);
+  const departure = str(fd, "departure", 10);
+  const errors: Record<string, string> = {};
+  if (!isIsoDate(arrival)) errors.arrival = "Bitte ein gültiges Anreisedatum angeben.";
+  if (!isIsoDate(departure)) errors.departure = "Bitte ein gültiges Abreisedatum angeben.";
+  else if (!errors.arrival && nightsBetween(arrival, departure) <= 0) errors.departure = "Die Abreise muss nach der Anreise liegen.";
+
+  const members = repo.groupMembers(b);
+  const memberIds = new Set(members.map((m) => m.id));
+  const apartments = repo.listApartments();
+  const parts = new Set(fd.getAll("part").map(Number));
+  const plan = members.map((m, i) => {
+    // Single booking: plain field names. Group: one row per part (closed parts have none and only get the dates).
+    const single = members.length === 1;
+    const has = single || parts.has(m.id);
+    const aptRaw = has ? str(fd, single ? "apartmentId" : `apt_${m.id}`) : "";
+    return {
+      m, n: i + 1,
+      apartmentId: has ? (aptRaw ? Number(aptRaw) : null) : m.apartmentId,
+      guests: has ? int(fd, single ? "guests" : `guests_${m.id}`, 0) : m.guests,
+    };
+  });
+  for (const p of plan) {
+    const what = members.length > 1 ? `Teil ${p.n}: ` : "";
+    if (p.guests < 1 || p.guests > 50) errors[`guests${p.n}`] = `${what}Bitte Personenzahl angeben (1 bis 50).`;
+    if (p.apartmentId && !apartments.some((a) => a.id === p.apartmentId)) errors[`apt${p.n}`] = `${what}Unbekanntes Quartier.`;
+    if (BLOCKING_STATUSES.includes(p.m.status) && !p.apartmentId) errors[`apt${p.n}`] = `${what}Für eine bestätigte oder reservierte Buchung bitte ein Quartier wählen.`;
+    if (!isClosed(p.m.status) && p.apartmentId && plan.some((o) => o !== p && o.apartmentId === p.apartmentId && !isClosed(o.m.status)))
+      errors.dup = "Ein Quartier ist in mehreren Teilen gewählt. Jedes Quartier nur einmal.";
+  }
+  if (Object.keys(errors).length) return { error: CHECK, fieldErrors: errors };
+  for (const p of plan) {
+    if (!p.apartmentId || !BLOCKING_STATUSES.includes(p.m.status)) continue;
+    const conflicts = repo.findConflicts(p.apartmentId, arrival, departure, p.m.id).filter((c) => !(c.kind === "booking" && memberIds.has(c.id)));
+    if (conflicts.length) return { error: (members.length > 1 ? `Teil ${p.n}: ` : "") + conflictText(conflicts) };
+  }
+
+  transaction(db(), () => {
+    for (const p of plan) {
+      const m = p.m;
+      if (m.arrival === arrival && m.departure === departure && m.apartmentId === p.apartmentId && m.guests === p.guests) continue;
+      const apt = apartments.find((a) => a.id === p.apartmentId);
+      const what = [
+        m.arrival !== arrival || m.departure !== departure ? `${formatDate(arrival)}–${formatDate(departure)}` : "",
+        m.guests !== p.guests ? `${p.guests} Pers.` : "",
+        m.apartmentId !== p.apartmentId ? (apt ? apt.name : "Quartier entfernt") : "",
+      ].filter(Boolean).join(", ");
+      repo.updateBooking(m.id, { ...repo.toInput(m), arrival, departure, apartmentId: p.apartmentId, guests: p.guests }, `Aufenthalt geändert: ${what}`);
+    }
+  });
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
+/** Gast: contact data goes to every part of the request, internal notes only to this one. */
+export async function saveGuestAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const b = repo.getBooking(int(fd, "id"));
+  if (!b) return GONE;
+  const guest = {
+    salutation: normalizeSalutation(str(fd, "salutation", 10)),
+    firstName: str(fd, "firstName", 80),
+    lastName: str(fd, "lastName", 80),
+    company: str(fd, "company", 120),
+    inquiryType: str(fd, "inquiryType", 30),
+    email: str(fd, "email", 200),
+    phone: str(fd, "phone", 60),
+    vatId: str(fd, "vatId", 40).replace(/\s+/g, "").toUpperCase(),
+    source: str(fd, "source", 60),
+    message: str(fd, "message"),
+    billingAddress: str(fd, "billingAddress", 500),
+  };
+  const errors: Record<string, string> = {};
+  if (!guest.firstName && !guest.lastName && !guest.company) errors.lastName = "Bitte Name oder Firma angeben.";
+  if (!guest.email) errors.email = "Bitte E-Mail-Adresse angeben.";
+  else if (!validEmail(guest.email)) errors.email = "Diese E-Mail-Adresse sieht nicht vollständig aus.";
+  if (!guest.phone) errors.phone = "Bitte Telefonnummer angeben.";
+  else if (guest.phone.replace(/\D/g, "").length < 6) errors.phone = "Bitte eine vollständige Telefonnummer angeben.";
+  if (Object.keys(errors).length) return { error: CHECK, fieldErrors: errors };
+
+  const notes = str(fd, "notes", 5000);
+  transaction(db(), () => {
+    for (const m of repo.groupMembers(b)) {
+      repo.updateBooking(m.id, { ...repo.toInput(m), ...guest, notes: m.id === b.id ? notes : m.notes }, "Gastdaten geändert");
+    }
+  });
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
+/** Preis & Zahlung of one booking (in a group: of this part). */
+export async function savePriceAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const b = repo.getBooking(int(fd, "id"));
+  if (!b) return GONE;
+  const overrideRaw = str(fd, "priceOverride");
+  const priceOverrideCents = overrideRaw ? parseMoney(overrideRaw) : null;
+  if (overrideRaw && priceOverrideCents == null) return { error: "Bitte einen gültigen Übernachtungspreis angeben." };
+  const payment = str(fd, "paymentStatus") as PaymentStatus;
+  const paid = parseMoney(fd.get("paid"));
+  const deposit = parseMoney(fd.get("deposit"));
+  if (str(fd, "paid") && paid == null) return { error: "Bitte einen gültigen Betrag bei „Bezahlt“ angeben." };
+  if (str(fd, "deposit") && deposit == null) return { error: "Bitte einen gültigen Betrag bei „Kaution“ angeben." };
+  repo.updateBooking(b.id, {
+    ...repo.toInput(b),
+    priceOverrideCents,
+    extras: parseExtras(String(fd.get("extras") ?? "[]")),
+    paymentStatus: PAYMENTS.includes(payment) ? payment : b.paymentStatus,
+    paidCents: paid ?? 0,
+    depositCents: deposit ?? 0,
+  }, "Preis / Zahlung geändert");
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
+/** Zugangscodes of one booking (sent with the booking confirmation). */
+export async function saveCodesAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const b = repo.getBooking(int(fd, "id"));
+  if (!b) return GONE;
+  const accessCodes = str(fd, "accessCodes", 1000);
+  repo.updateBooking(b.id, { ...repo.toInput(b), accessCodes }, accessCodes ? "Zugangscodes geändert" : "Zugangscodes entfernt");
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
 /**
  * Sends the offer for a request. From the request list (with the Quartier picked there)
  * or from the booking page (with the edited text).
@@ -290,21 +429,6 @@ export async function removeGroupMemberAction(_prev: FormState, fd: FormData): P
   return { ok: "Quartier aus der Anfrage entfernt." };
 }
 
-/** Picks the Quartier for one part of a group request (not yet confirmed). */
-export async function assignApartmentAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireBookings();
-  const b = repo.getBooking(int(fd, "id"));
-  if (!b || b.status !== "request") return { error: "Nur bei offenen Anfragen möglich." };
-  const apt = repo.listApartments().find((a) => a.id === int(fd, "apartmentId"));
-  if (!apt) return { error: "Bitte ein Quartier wählen." };
-  const conflicts = repo.findConflicts(apt.id, b.arrival, b.departure, b.id);
-  if (conflicts.length) return { error: conflictText(conflicts) };
-  if (repo.groupMembers(b).some((m) => m.id !== b.id && m.apartmentId === apt.id)) return { error: `${apt.name} ist in dieser Anfrage schon gewählt.` };
-  repo.updateBooking(b.id, { ...repo.toInput(b), apartmentId: apt.id }, `Quartier zugeteilt: ${apt.name}`);
-  refreshAll();
-  return { ok: `${apt.name} zugeteilt.` };
-}
-
 /** Confirm or decline all open Quartiere of a group at once (e.g. after the guest accepted). */
 export async function groupStatusAction(_prev: FormState, fd: FormData): Promise<FormState> {
   await requireBookings();
@@ -380,7 +504,7 @@ export async function sendConfirmationAction(_prev: FormState, fd: FormData): Pr
   const booking = repo.getBooking(id);
   if (!booking) return { error: "Diese Buchung gibt es nicht mehr." };
   if (booking.status !== "confirmed") return { error: "Eine Bestätigung kann nur für bestätigte Buchungen gesendet werden." };
-  if (!booking.accessCodes.trim()) return { error: "Bitte zuerst die Zugangscodes in der Buchung eintragen (Bearbeiten)." };
+  if (!booking.accessCodes.trim()) return { error: "Bitte zuerst die Zugangscodes in der Buchung eintragen (Karte „Zugangscodes“)." };
   const to = str(fd, "to", 200);
   const subject = str(fd, "subject", 200);
   const text = str(fd, "text", 5000);

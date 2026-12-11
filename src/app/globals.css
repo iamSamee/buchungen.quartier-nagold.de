@@ -284,3 +284,7 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .group-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
 .group-item.current { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .grow { flex: 1; min-width: 0; }
+
+/* Inline editing on the booking page */
+.locked { border: 0; padding: 0; margin: 0; min-width: 0; }
+.card-editing { box-shadow: 0 0 0 2px var(--accent); }
