@@ -51,6 +51,7 @@ const toBookingRow = (r: Row): BookingRow => ({
   offerSentAt: r.offer_sent_at == null ? null : s(r.offer_sent_at), offer: parseOffer(r.offer_json),
   offerResponse: (["accepted", "declined"].includes(s(r.offer_response)) ? s(r.offer_response) : "") as OfferResponse,
   offerRespondedAt: r.offer_responded_at == null ? null : s(r.offer_responded_at),
+  groupId: r.group_id == null ? null : n(r.group_id), rooms: Math.max(1, n(r.rooms)),
   createdAt: s(r.created_at), updatedAt: s(r.updated_at),
 });
 function parseOffer(v: unknown): OfferSnapshot | null {
@@ -83,7 +84,7 @@ export type BookingFilter = "requests" | "upcoming" | "current" | "past" | "canc
 export function listBookings(filter: BookingFilter, query = ""): BookingRow[] {
   const today = todayIso();
   const where: Record<BookingFilter, string> = {
-    requests: "status = 'request'",
+    requests: "status = 'request' AND (group_id IS NULL OR group_id = id)", // a group shows up once, as its lead
     upcoming: "status IN ('option','confirmed') AND arrival > ?",
     current: "status IN ('option','confirmed') AND arrival <= ? AND departure > ?",
     past: "status IN ('option','confirmed') AND departure <= ?",
@@ -114,7 +115,14 @@ export const listEvents = (bookingId: number): BookingEvent[] =>
     id: n(r.id), bookingId: n(r.booking_id), at: s(r.at), text: s(r.text),
   }));
 
-export const countRequests = () => n(one("SELECT COUNT(*) AS c FROM bookings WHERE status = 'request'")?.c);
+export const countRequests = () => n(one("SELECT COUNT(*) AS c FROM bookings WHERE status = 'request' AND (group_id IS NULL OR group_id = id)")?.c);
+
+/** All bookings of the group, lead first (just the booking itself when it is not in a group). */
+export function groupMembers(b: Booking & { totalCents: number }): (Booking & { totalCents: number })[] {
+  if (b.groupId == null) return [b];
+  const ids = all("SELECT id FROM bookings WHERE group_id = ? ORDER BY id = ? DESC, id", b.groupId, b.groupId).map((r) => n(r.id));
+  return ids.map((id) => getBooking(id)).filter((x): x is Booking & { totalCents: number } => !!x);
+}
 
 export function getSetting(key: string, fallback = ""): string {
   return s(one("SELECT value FROM settings WHERE key = ?", key)?.value ?? fallback);
@@ -157,7 +165,8 @@ export const guestName = (b: Pick<Booking, "firstName" | "lastName" | "company">
 // --- Writing ----------------------------------------------------------------------
 export type BookingInput = Omit<
   Booking,
-  "id" | "ref" | "confirmationSentAt" | "cleaningNotifiedAt" | "cleaningDoneAt" | "offerSentAt" | "offer" | "offerResponse" | "offerRespondedAt" | "createdAt" | "updatedAt"
+  "id" | "ref" | "confirmationSentAt" | "cleaningNotifiedAt" | "cleaningDoneAt" | "offerSentAt" | "offer" | "offerResponse" | "offerRespondedAt"
+  | "groupId" | "rooms" | "createdAt" | "updatedAt"
 >;
 
 /** The editable fields of a stored booking (e.g. to save it again with one field changed). */
@@ -236,10 +245,54 @@ export function setBookingStatus(id: number, status: BookingStatus, apartmentId:
   });
 }
 
-export const deleteBooking = (id: number) => run("DELETE FROM bookings WHERE id = ?", id);
+export const deleteBooking = (id: number) => deleteBookings([id]);
 /** Several bookings / requests at once (e.g. test entries). Their invoices stay, without the link. */
 export function deleteBookings(ids: number[]): number {
-  return transaction(db(), () => ids.reduce((n, id) => n + Number(run("DELETE FROM bookings WHERE id = ?", id).changes), 0));
+  return transaction(db(), () => {
+    const groups = new Set(ids.map((id) => one("SELECT group_id FROM bookings WHERE id = ?", id)?.group_id).filter((g) => g != null).map(n));
+    const count = ids.reduce((c, id) => c + Number(run("DELETE FROM bookings WHERE id = ?", id).changes), 0);
+    groups.forEach(regroup);
+    return count;
+  });
+}
+
+/** After a member left: the oldest remaining booking becomes the lead; a group of one is no group. */
+function regroup(groupId: number) {
+  const ids = all("SELECT id FROM bookings WHERE group_id = ? ORDER BY id", groupId).map((r) => n(r.id));
+  if (ids.length <= 1) run("UPDATE bookings SET group_id = NULL WHERE group_id = ?", groupId);
+  else if (!ids.includes(groupId)) run("UPDATE bookings SET group_id = ? WHERE group_id = ?", ids[0], groupId);
+}
+
+/** Number of Quartiere the guest asked for (from the website form). */
+export const setRooms = (id: number, rooms: number) => run("UPDATE bookings SET rooms = ? WHERE id = ?", Math.max(1, Math.min(20, rooms)), id);
+
+/**
+ * Adds a Quartier to the request: a new request with the same guest and dates (no Quartier yet,
+ * no extras), linked to the lead. Returns the new booking's id.
+ */
+export function addGroupMember(leadId: number, guests: number): number {
+  return transaction(db(), () => {
+    const lead = getBooking(leadId);
+    if (!lead) throw new Error("Diese Anfrage gibt es nicht mehr.");
+    const groupId = lead.groupId ?? lead.id;
+    const id = createBooking(
+      { ...toInput(lead), apartmentId: null, guests: Math.max(1, guests), extras: [], priceOverrideCents: null, paidCents: 0, paymentStatus: "open", accessCodes: "", notes: "" },
+      `Weiteres Quartier zur Anfrage ${lead.ref} hinzugefügt`,
+    );
+    run("UPDATE bookings SET group_id = ? WHERE id IN (?, ?)", groupId, groupId, id);
+    addEvent(groupId, "Weiteres Quartier zur Anfrage hinzugefügt");
+    return id;
+  });
+}
+
+/** Takes a Quartier out of the group again (the booking itself is deleted: it was only a copy of the request). */
+export function removeGroupMember(id: number) {
+  const b = getBooking(id);
+  if (!b?.groupId || b.groupId === b.id) throw new Error("Die Hauptanfrage kann nicht entfernt werden.");
+  transaction(db(), () => {
+    addEvent(b.groupId as number, `Quartier aus der Anfrage entfernt (${b.ref})`);
+    deleteBookings([id]);
+  });
 }
 
 export function setBookingPayment(id: number, paidCents: number, status: Booking["paymentStatus"], eventText: string) {

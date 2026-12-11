@@ -16,6 +16,12 @@
  *
  * The request stays a request (status "request") while the offer is open, so it
  * does not show up under Buchungen and does not block the Quartier.
+ *
+ * Several Quartiere (e.g. a company needs 4): each Quartier is its own booking in
+ * one group (see Booking.groupId). The offer goes out once, from the lead, and lists
+ * every Quartier with its price and the total. One "Annehmen" answers for the whole
+ * group: all are confirmed together, or all wait in "Angenommen" if one of them
+ * cannot be confirmed automatically.
  */
 import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -24,7 +30,7 @@ import { getIssuer } from "./invoices";
 import { appUrl, fromAddress, guestMailHtml, sendMail, type MailBox } from "./mail";
 import { calculateQuote, formatMoney } from "./pricing";
 import * as repo from "./repo";
-import { greeting, type Booking, type OfferSnapshot } from "./types";
+import { greeting, type Booking, type OfferItem, type OfferSnapshot } from "./types";
 
 export const OFFER_TOKEN = "[Angebot]";
 const OFFER_TITLE = "Ihr Angebot";
@@ -77,6 +83,63 @@ export function buildOffer(b: B, apartmentId: number, validDays = getOfferSettin
   };
 }
 
+/** The booking that holds the offer: the lead of its group (or the booking itself). */
+export function offerLead(b: B): B {
+  return b.groupId != null && b.groupId !== b.id ? repo.getBooking(b.groupId) ?? b : b;
+}
+
+const joinNames = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} und ${names[names.length - 1]}`);
+
+/**
+ * The offer for the request and all Quartiere of its group, plus what still stops it from being
+ * sent (missing Quartier, Quartier taken or picked twice, no price). offer is null while problems remain.
+ */
+export function buildGroupOffer(lead: B, validDays = getOfferSettings().validDays): { offer: OfferSnapshot | null; problems: string[] } {
+  const members = repo.groupMembers(lead);
+  const group = members.length > 1;
+  const problems: string[] = [];
+  const items: OfferItem[] = [];
+  const used = new Set<number>();
+  members.forEach((m, i) => {
+    const who = group ? `Teil ${i + 1} der Anfrage` : "Die Anfrage";
+    if (m.status !== "request") return problems.push(`${who} ist keine offene Anfrage mehr.`);
+    if (group && (m.arrival !== lead.arrival || m.departure !== lead.departure))
+      problems.push(`${who} hat einen anderen Zeitraum. Alle Quartiere eines Angebots brauchen denselben Zeitraum.`);
+    if (!m.apartmentId) return problems.push(group ? `${who}: bitte ein Quartier zuteilen.` : "Bitte zuerst ein Quartier zuteilen.");
+    const one = buildOffer(m, m.apartmentId, validDays);
+    if (used.has(m.apartmentId)) problems.push(`${one.apartment} ist in dieser Anfrage doppelt gewählt.`);
+    used.add(m.apartmentId);
+    if (repo.findConflicts(m.apartmentId, m.arrival, m.departure, m.id).length)
+      problems.push(`${one.apartment} ist in diesem Zeitraum inzwischen belegt. Bitte ein anderes wählen.`);
+    if (one.totalCents <= 0) problems.push(`Für ${one.apartment} ist kein Preis berechnet. Bitte Preis prüfen (Bearbeiten).`);
+    items.push({ bookingId: m.id, apartmentId: one.apartmentId, apartment: one.apartment, guests: one.guests, lines: one.lines, totalCents: one.totalCents, depositCents: one.depositCents });
+  });
+  if (problems.length) return { offer: null, problems };
+  if (!group) return { offer: buildOffer(lead, lead.apartmentId as number, validDays), problems };
+  const sum = (f: (x: OfferItem) => number) => items.reduce((t, x) => t + f(x), 0);
+  return {
+    offer: {
+      apartmentId: items[0].apartmentId,
+      apartment: joinNames(items.map((x) => x.apartment)),
+      arrival: lead.arrival,
+      departure: lead.departure,
+      guests: sum((x) => x.guests),
+      lines: [],
+      totalCents: sum((x) => x.totalCents),
+      depositCents: sum((x) => x.depositCents),
+      validUntil: addDays(todayIso(), validDays),
+      items,
+    },
+    problems,
+  };
+}
+
+/** One Quartier of a group offer, stored on that booking (for hints like "angeboten an"). */
+const itemSnapshot = (offer: OfferSnapshot, x: OfferItem): OfferSnapshot => ({
+  apartmentId: x.apartmentId, apartment: x.apartment, arrival: offer.arrival, departure: offer.departure, guests: x.guests,
+  lines: x.lines, totalCents: x.totalCents, depositCents: x.depositCents, validUntil: offer.validUntil,
+});
+
 const persons = (n: number) => `${n} ${n === 1 ? "Person" : "Personen"}`;
 const zeitraum = (o: Pick<OfferSnapshot, "arrival" | "departure">) => `${formatDate(o.arrival)} – ${formatDate(o.departure)}`;
 
@@ -101,12 +164,15 @@ export function offerDraft(b: B, offer: OfferSnapshot) {
 export function offerBox(offer: OfferSnapshot): { box: MailBox; plain: string } {
   const issuer = getIssuer();
   const nights = nightsBetween(offer.arrival, offer.departure);
+  const items = offer.items ?? [];
   const rows = [
-    { label: "Quartier", value: offer.apartment },
+    ...(items.length ? [] : [{ label: "Quartier", value: offer.apartment }]),
     { label: "Anreise", value: formatDate(offer.arrival) },
     { label: "Abreise", value: formatDate(offer.departure) },
-    { label: "Aufenthalt", value: `${nightsLabel(nights)}, ${persons(offer.guests)}` },
-    ...offer.lines.map((l) => ({ label: l.label, value: formatMoney(l.cents) })),
+    { label: "Aufenthalt", value: `${nightsLabel(nights)}, ${persons(offer.guests)}${items.length ? `, ${items.length} Quartiere` : ""}` },
+    ...(items.length
+      ? items.map((x) => ({ label: `${x.apartment} (${persons(x.guests)})`, value: formatMoney(x.totalCents) }))
+      : offer.lines.map((l) => ({ label: l.label, value: formatMoney(l.cents) }))),
     { label: "Gesamtpreis", value: formatMoney(offer.totalCents), strong: true },
     ...(offer.depositCents > 0 ? [{ label: "Kaution (wird zurückerstattet)", value: formatMoney(offer.depositCents) }] : []),
   ];
@@ -162,14 +228,12 @@ export type SendOfferInput = { to: string; subject: string; text: string; bcc?: 
 
 /** Sends the offer for the booking's current Quartier and price and records it. */
 export async function sendOffer(bookingId: number, input?: Partial<SendOfferInput>): Promise<{ to: string }> {
-  const b = repo.getBooking(bookingId);
-  if (!b) throw new Error("Diese Anfrage gibt es nicht mehr.");
+  const found = repo.getBooking(bookingId);
+  if (!found) throw new Error("Diese Anfrage gibt es nicht mehr.");
+  const b = offerLead(found); // a group's offer always goes out from its lead
   if (b.status !== "request") throw new Error("Ein Angebot kann nur für offene Anfragen gesendet werden.");
-  if (!b.apartmentId) throw new Error("Bitte zuerst ein Quartier zuteilen.");
-  const conflicts = repo.findConflicts(b.apartmentId, b.arrival, b.departure, b.id);
-  if (conflicts.length) throw new Error("Das Quartier ist in diesem Zeitraum inzwischen belegt. Bitte ein anderes wählen.");
-  const offer = buildOffer(b, b.apartmentId);
-  if (offer.totalCents <= 0) throw new Error("Für dieses Angebot ist kein Preis berechnet. Bitte Preis prüfen (Bearbeiten).");
+  const { offer, problems } = buildGroupOffer(b);
+  if (!offer) throw new Error(problems[0]);
 
   const draft = offerDraft(b, offer);
   const to = (input?.to ?? b.email).trim();
@@ -197,6 +261,9 @@ export async function sendOffer(bookingId: number, input?: Partial<SendOfferInpu
     logo: true,
   });
   repo.markOfferSent(b.id, offer, sentAt, `Angebot an ${to} gesendet: ${offer.apartment}, ${formatMoney(offer.totalCents)}, gültig bis ${formatDate(offer.validUntil)}`);
+  for (const x of offer.items ?? []) {
+    if (x.bookingId !== b.id) repo.markOfferSent(x.bookingId, itemSnapshot(offer, x), sentAt, `Angebot an ${to} gesendet (zusammen mit Anfrage ${b.ref}): ${x.apartment}, ${formatMoney(x.totalCents)}`);
+  }
   return { to };
 }
 
@@ -211,22 +278,30 @@ export async function answerOffer(b: string, t: string, answer: "accept" | "decl
   if (link.state === "expired") return { ok: false, message: "Dieses Angebot ist leider abgelaufen. Bitte kontaktieren Sie uns, wir erstellen Ihnen gern ein neues." };
   if (link.state === "answered") return { ok: false, message: "Sie haben auf dieses Angebot bereits geantwortet. Vielen Dank!" };
   const { booking, offer } = link;
+  // Group offers are answered for every Quartier at once; members no longer open are left alone.
+  const members = repo.groupMembers(booking).filter((m) => m.id === booking.id || m.status === "request");
 
   if (answer === "decline") {
-    repo.setOfferResponse(booking.id, "declined", "Angebot vom Gast abgelehnt");
-    repo.setBookingStatus(booking.id, "declined", booking.apartmentId, "Status: Anfrage → Abgelehnt (vom Gast)");
+    for (const m of members) {
+      repo.setOfferResponse(m.id, "declined", "Angebot vom Gast abgelehnt");
+      repo.setBookingStatus(m.id, "declined", m.apartmentId, "Status: Anfrage → Abgelehnt (vom Gast)");
+    }
     await notifyOwner(booking, offer, "declined", false);
     return { ok: true, message: "Schade! Wir haben Ihre Absage erhalten. Wenn Sie später doch ein Quartier brauchen, melden Sie sich gerne." };
   }
 
-  repo.setOfferResponse(booking.id, "accepted", "Angebot vom Gast angenommen");
-  // Confirm right away if nothing changed since the offer and the Quartier is still free.
-  const unchanged =
-    booking.apartmentId === offer.apartmentId && booking.arrival === offer.arrival && booking.departure === offer.departure &&
-    booking.guests === offer.guests && booking.totalCents === offer.totalCents;
-  const free = repo.findConflicts(offer.apartmentId, offer.arrival, offer.departure, booking.id).length === 0;
-  const confirmed = unchanged && free;
-  if (confirmed) repo.setBookingStatus(booking.id, "confirmed", offer.apartmentId, `Status: Anfrage → Bestätigt (Angebot angenommen, ${offer.apartment})`);
+  for (const m of members) repo.setOfferResponse(m.id, "accepted", "Angebot vom Gast angenommen");
+  // Confirm right away if nothing changed since the offer and every Quartier is still free.
+  const parts: { m: B; x: Pick<OfferItem, "apartmentId" | "apartment" | "guests" | "totalCents"> | undefined }[] = offer.items
+    ? members.map((m) => ({ m, x: offer.items?.find((i) => i.bookingId === m.id) }))
+    : [{ m: booking, x: offer }];
+  const ok = ({ m, x }: (typeof parts)[number]) =>
+    !!x && m.status === "request" && m.apartmentId === x.apartmentId && m.arrival === offer.arrival && m.departure === offer.departure &&
+    m.guests === x.guests && m.totalCents === x.totalCents && repo.findConflicts(x.apartmentId, offer.arrival, offer.departure, m.id).length === 0;
+  const confirmed = parts.length === (offer.items?.length ?? 1) && parts.every(ok);
+  if (confirmed) {
+    for (const { m, x } of parts) repo.setBookingStatus(m.id, "confirmed", x!.apartmentId, `Status: Anfrage → Bestätigt (Angebot angenommen, ${x!.apartment})`);
+  }
   await notifyOwner(booking, offer, "accepted", confirmed);
   return {
     ok: true,
@@ -248,7 +323,7 @@ async function notifyOwner(b: B, offer: OfferSnapshot, answer: "accepted" | "dec
       ? `${guest} hat das Angebot abgelehnt. Die Anfrage ist geschlossen.`
       : confirmed
         ? `${guest} hat das Angebot angenommen. Die Buchung ist bestätigt.\n\nNächster Schritt: Zugangscodes eintragen und die Buchungsbestätigung senden.`
-        : `${guest} hat das Angebot angenommen. Die Buchung konnte nicht automatisch bestätigt werden, weil sich die Anfrage seit dem Angebot geändert hat oder das Quartier inzwischen belegt ist. Bitte prüfen und bestätigen.`;
+        : `${guest} hat das Angebot angenommen. Die Buchung konnte nicht automatisch bestätigt werden, weil sich die Anfrage seit dem Angebot geändert hat oder ${offer.items ? "ein Quartier" : "das Quartier"} inzwischen belegt ist. Bitte prüfen und bestätigen.`;
   const text = `${what}\n\n${offer.apartment} · ${zeitraum(offer)} · ${persons(offer.guests)} · ${formatMoney(offer.totalCents)}\nBuchungsnummer: ${b.ref}`;
   const subject = `${answer === "accepted" ? "Angebot angenommen" : "Angebot abgelehnt"}: ${guest}, ${zeitraum(offer)}`;
   try {

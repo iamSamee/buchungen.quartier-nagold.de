@@ -14,7 +14,7 @@
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isIsoDate, nightsBetween } from "@/lib/dates";
-import { createBooking, getSetting } from "@/lib/repo";
+import { createBooking, getSetting, setRooms } from "@/lib/repo";
 import { normalizeSalutation } from "@/lib/types";
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
@@ -74,14 +74,15 @@ export async function POST(request: Request) {
       depositCents: Number(getSetting("default_deposit_cents", "0")) || 0,
       paymentStatus: "open",
       paidCents: 0,
-      notes: rooms > 1 ? `Gewünschte Anzahl Quartiere: ${rooms}` : "",
+      notes: "",
       billingAddress: "",
       vatId: s("vatId", 40).replace(/\s+/g, "").toUpperCase(),
       accessCodes: "",
       extras: [],
     },
-    "Anfrage über die Website eingegangen",
+    rooms > 1 ? `Anfrage über die Website eingegangen (${rooms} Quartiere)` : "Anfrage über die Website eingegangen",
   );
+  if (rooms > 1) setRooms(id, rooms);
   return json(201, { success: true, id });
 }
 

@@ -5,7 +5,7 @@ import { deleteBookingsAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/forms";
 import { formatDate, formatDateTime, nightsBetween, nightsLabel } from "@/lib/dates";
 import { formatMoney, calculateQuote } from "@/lib/pricing";
-import { guestName, listApartments, listBookings, listRates, listSeasons, type BookingRow } from "@/lib/repo";
+import { getBooking, groupMembers, guestName, listApartments, listBookings, listRates, listSeasons, type BookingRow } from "@/lib/repo";
 import { availabilityFor } from "@/lib/view";
 import { requestStage, type RequestStage } from "@/lib/types";
 import { todayIso } from "@/lib/dates";
@@ -31,6 +31,12 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   const requests = listBookings("requests");
   const rates = listRates();
   const seasons = listSeasons();
+  // Several Quartiere in one request: the list shows the lead, with all its Quartiere.
+  const groups = new Map<number, BookingRow[]>();
+  for (const b of requests) {
+    const full = b.groupId != null ? getBooking(b.id) : null;
+    if (full) groups.set(b.id, groupMembers(full));
+  }
 
   return (
     <>
@@ -59,7 +65,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
 
       {sp.geloescht === "0" && <p className="alert alert-warning" style={{ marginBottom: 16 }}>Nichts ausgewählt.</p>}
       {sp.geloescht && sp.geloescht !== "0" && <p className="alert alert-success" style={{ marginBottom: 16 }}>{Number(sp.geloescht) > 1 ? `${sp.geloescht} Anfragen gelöscht.` : "Gelöscht."}</p>}
-      {view === "board" && requests.length > 0 && <Board requests={requests} />}
+      {view === "board" && requests.length > 0 && <Board requests={requests} groups={groups} />}
       {view === "board" && admin && requests.length > 0 && (
         <p className="muted small" style={{ marginTop: 12 }}>Testanfragen löschen: in der <Link href="/anfragen?ansicht=liste">Liste</Link> auswählen.</p>
       )}
@@ -84,6 +90,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                   <Link href={`/buchungen/${b.id}`} style={{ fontWeight: 650, fontSize: 16, color: "var(--text)" }}>{guestName(b)}</Link>
                   {b.company && b.firstName && <span className="muted">· {b.company}</span>}
                   {b.inquiryType && <span className="badge">{TYPE_LABEL[b.inquiryType] ?? b.inquiryType}</span>}
+                  <RoomsBadge b={b} members={groups.get(b.id)} />
                   <span className="spacer" />
                   <span className="muted small" title="Eingegangen">{formatDateTime(b.createdAt)}</span>
                 </div>
@@ -113,7 +120,14 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                     <span className="muted">{formatDateTime(b.offerSentAt)}</span>
                   </p>
                 )}
-                <StatusActions id={b.id} status={b.status} guests={b.guests} apartmentId={b.apartmentId} apartments={apartments} offerSentAt={b.offerSentAt} hasEmail={!!b.email} />
+                {groups.get(b.id) || b.rooms > 1 ? (
+                  <p className="small">
+                    {groups.get(b.id) ? <GroupApartments members={groups.get(b.id)!} /> : <>Der Gast möchte {b.rooms} Quartiere.</>}{" "}
+                    <Link href={`/buchungen/${b.id}#quartiere`}>Quartiere zuteilen und Angebot senden</Link>
+                  </p>
+                ) : (
+                  <StatusActions id={b.id} status={b.status} guests={b.guests} apartmentId={b.apartmentId} apartments={apartments} offerSentAt={b.offerSentAt} hasEmail={!!b.email} />
+                )}
               </div>
             </article>
           );
@@ -123,8 +137,21 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   );
 }
 
+function RoomsBadge({ b, members }: { b: BookingRow; members?: BookingRow[] }) {
+  const n = members?.length ?? 1;
+  if (n > 1) return <span className="badge badge-option">{n} Quartiere</span>;
+  if (b.rooms > 1) return <span className="badge badge-request">{b.rooms} Quartiere gewünscht</span>;
+  return null;
+}
+
+function GroupApartments({ members }: { members: BookingRow[] }) {
+  const names = new Map(listApartments().map((a) => [a.id, a.name]));
+  const picked = members.filter((m) => m.apartmentId).map((m) => names.get(m.apartmentId as number));
+  return <span>{picked.length ? picked.join(", ") : "Noch kein Quartier"}{picked.length < members.length ? ` (${picked.length} von ${members.length} zugeteilt)` : ""}.</span>;
+}
+
 /** Requests in three columns: new, offer sent, accepted by the guest. */
-function Board({ requests }: { requests: BookingRow[] }) {
+function Board({ requests, groups }: { requests: BookingRow[]; groups: Map<number, BookingRow[]> }) {
   const apartments = new Map(listApartments().map((a) => [a.id, a]));
   const today = todayIso();
   return (
@@ -141,16 +168,26 @@ function Board({ requests }: { requests: BookingRow[] }) {
             {items.length === 0 && <p className="board-empty">Keine</p>}
             {items.map((b) => {
               const apt = b.apartmentId ? apartments.get(b.apartmentId) : undefined;
+              const members = groups.get(b.id);
+              const guests = members ? members.reduce((t, m) => t + m.guests, 0) : b.guests;
               const expired = !!b.offer && col.stage === "offered" && today > b.offer.validUntil;
               return (
-                <Link key={b.id} href={`/buchungen/${b.id}${col.stage === "new" ? "#angebot" : ""}`} className="board-card">
+                <Link key={b.id} href={`/buchungen/${b.id}${col.stage !== "new" ? "" : members || b.rooms > 1 ? "#quartiere" : "#angebot"}`} className="board-card">
                   <div className="row" style={{ gap: 6 }}>
                     <b>{guestName(b)}</b>
                     {b.company && b.firstName && <span className="muted small">· {b.company}</span>}
+                    <RoomsBadge b={b} members={members} />
                   </div>
-                  <div className="small">{formatDate(b.arrival)} – {formatDate(b.departure)} · {nightsLabel(nightsBetween(b.arrival, b.departure))} · {b.guests} Pers.</div>
+                  <div className="small">{formatDate(b.arrival)} – {formatDate(b.departure)} · {nightsLabel(nightsBetween(b.arrival, b.departure))} · {guests} Pers.</div>
                   <div className="row small" style={{ gap: 6 }}>
-                    {apt ? <><ApartmentDot color={apt.color} />{apt.name}</> : <span className="muted">Kein Quartier</span>}
+                    {members ? (
+                      <span className="row" style={{ gap: 4 }}>
+                        {members.map((m) => {
+                          const a = m.apartmentId ? apartments.get(m.apartmentId) : undefined;
+                          return a ? <span key={m.id} className="row" style={{ gap: 3 }}><ApartmentDot color={a.color} />{a.name}</span> : <span key={m.id} className="muted">offen</span>;
+                        })}
+                      </span>
+                    ) : apt ? <><ApartmentDot color={apt.color} />{apt.name}</> : <span className="muted">Kein Quartier</span>}
                     <span className="spacer" />
                     {b.offer ? <b className="num">{formatMoney(b.offer.totalCents)}</b> : null}
                   </div>

@@ -15,7 +15,7 @@ import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf
 import { db, transaction } from "./db";
 import { addDays, formatDate, nightsBetween, nightsLabel, todayIso } from "./dates";
 import { extraMultiplier, formatMoney, vatOfGross } from "./pricing";
-import { getBooking, getSetting, guestName, listApartments, setSetting } from "./repo";
+import { getBooking, getSetting, groupMembers, guestName, listApartments, setSetting } from "./repo";
 import type { Invoice, InvoiceLine, InvoiceStatus, Issuer } from "./types";
 
 type Row = Record<string, unknown>;
@@ -49,7 +49,8 @@ export function getIssuer(): Issuer {
 }
 export const saveIssuer = (i: Issuer) => setSetting("invoice_issuer", JSON.stringify(i));
 
-export type InvoiceSettings = { prefix: string; dueDays: number; vatAccommodation: number; vatExtras: number; note: string };
+/** bcc: copy of every sent invoice, e.g. the tax advisor's upload address. */
+export type InvoiceSettings = { prefix: string; dueDays: number; vatAccommodation: number; vatExtras: number; note: string; bcc: string };
 export function getInvoiceSettings(): InvoiceSettings {
   return {
     prefix: getSetting("invoice_prefix", "RE-"),
@@ -57,6 +58,7 @@ export function getInvoiceSettings(): InvoiceSettings {
     vatAccommodation: Number(getSetting("invoice_vat_accommodation", "7")),
     vatExtras: Number(getSetting("invoice_vat_extras", "19")),
     note: getSetting("invoice_note", "Vielen Dank für Ihren Aufenthalt im Quartier Nagold!"),
+    bcc: getSetting("invoice_bcc", ""),
   };
 }
 export function saveInvoiceSettings(x: InvoiceSettings) {
@@ -65,6 +67,7 @@ export function saveInvoiceSettings(x: InvoiceSettings) {
   setSetting("invoice_vat_accommodation", String(x.vatAccommodation));
   setSetting("invoice_vat_extras", String(x.vatExtras));
   setSetting("invoice_note", x.note);
+  setSetting("invoice_bcc", x.bcc);
 }
 
 /** Mandatory details (§ 14 UStG) that are still missing in the settings. */
@@ -119,29 +122,41 @@ export type InvoiceDraft = {
   note: string;
 };
 
-/** Lines add up to the booking's stored total: extras as stored, accommodation = the rest. */
+/**
+ * Lines add up to the booking's stored total: extras as stored, accommodation = the rest.
+ * A group (several Quartiere in one request) gets one invoice with the lines of every Quartier
+ * that is not declined or cancelled; it is filed under the group's lead.
+ */
 export function draftFromBooking(bookingId: number): InvoiceDraft | null {
-  const b = getBooking(bookingId);
-  if (!b) return null;
+  const found = getBooking(bookingId);
+  if (!found) return null;
+  const lead = found.groupId != null && found.groupId !== found.id ? getBooking(found.groupId) ?? found : found;
+  const members = groupMembers(lead).filter((m) => m.id === found.id || !["declined", "cancelled"].includes(m.status));
+  const b = lead;
   const cfg = getInvoiceSettings();
-  const apt = listApartments().find((a) => a.id === b.apartmentId);
-  const nights = Math.max(0, nightsBetween(b.arrival, b.departure));
-  const guests = Math.max(1, b.guests);
+  const apartments = listApartments();
 
-  const extraLines: InvoiceLine[] = b.extras.map((e) => {
-    const count = e.quantity * extraMultiplier(e.unit, nights, guests);
-    return {
-      description: count > 1 ? `${e.name} (${count} × ${formatMoney(e.priceCents)})` : e.name,
-      amountCents: e.priceCents * count,
-      vatRate: cfg.vatExtras,
-    };
-  });
-  const extrasTotal = extraLines.reduce((sum, l) => sum + l.amountCents, 0);
-  const stay = `${formatDate(b.arrival)} – ${formatDate(b.departure)} (${nightsLabel(nights)}, ${guests} ${guests === 1 ? "Person" : "Personen"})`;
-  const lines: InvoiceLine[] = [
-    { description: `Übernachtung ${apt?.name ?? "Quartier"}, ${stay}`, amountCents: Math.max(0, b.totalCents - extrasTotal), vatRate: cfg.vatAccommodation },
-    ...extraLines,
-  ];
+  const linesFor = (m: typeof b): InvoiceLine[] => {
+    const apt = apartments.find((a) => a.id === m.apartmentId);
+    const nights = Math.max(0, nightsBetween(m.arrival, m.departure));
+    const guests = Math.max(1, m.guests);
+    const extraLines: InvoiceLine[] = m.extras.map((e) => {
+      const count = e.quantity * extraMultiplier(e.unit, nights, guests);
+      const name = members.length > 1 ? `${e.name} (${apt?.name ?? "Quartier"})` : e.name;
+      return {
+        description: count > 1 ? `${name} (${count} × ${formatMoney(e.priceCents)})` : name,
+        amountCents: e.priceCents * count,
+        vatRate: cfg.vatExtras,
+      };
+    });
+    const extrasTotal = extraLines.reduce((sum, l) => sum + l.amountCents, 0);
+    const stay = `${formatDate(m.arrival)} – ${formatDate(m.departure)} (${nightsLabel(nights)}, ${guests} ${guests === 1 ? "Person" : "Personen"})`;
+    return [
+      { description: `Übernachtung ${apt?.name ?? "Quartier"}, ${stay}`, amountCents: Math.max(0, m.totalCents - extrasTotal), vatRate: cfg.vatAccommodation },
+      ...extraLines,
+    ];
+  };
+  const lines = members.flatMap(linesFor);
 
   const name = `${b.firstName} ${b.lastName}`.trim();
   const vatLine = b.vatId ? `${VAT_ID_LABEL} ${b.vatId}` : "";
@@ -153,10 +168,10 @@ export function draftFromBooking(bookingId: number): InvoiceDraft | null {
     recipientEmail: b.email,
     issueDate: today,
     dueDate: addDays(today, cfg.dueDays),
-    serviceStart: b.arrival,
-    serviceEnd: b.departure,
+    serviceStart: members.reduce((d, m) => (m.arrival < d ? m.arrival : d), b.arrival),
+    serviceEnd: members.reduce((d, m) => (m.departure > d ? m.departure : d), b.departure),
     lines,
-    paidBeforeCents: b.paidCents,
+    paidBeforeCents: members.reduce((t, m) => t + m.paidCents, 0),
     note: cfg.note,
   };
 }
@@ -240,9 +255,15 @@ ${inv.issuer.name}${inv.issuer.phone ? `\nTel. ${inv.issuer.phone}` : ""}`;
 // --- PDF ------------------------------------------------------------------------------------
 // Standard PDF fonts only know WinAnsi (Latin-1 plus a few signs like €, „“, –). Replace the rest.
 const WIN_ANSI_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
-const pdfText = (t: string) =>
+// Line breaks: kept as \n for wrapped paragraphs, otherwise a space (the fonts cannot encode \r or \n;
+// stored text may still contain CRLF from older form input).
+const pdfText = (t: string, multiline = false) =>
   t
+    .replace(/\r\n?/g, "\n")
+    .replace(/\n/g, multiline ? "\n" : " ")
     .replace(/\t/g, " ")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x09\x0b-\x1f\x7f]/g, "")
     .replace(/[→⇒]/g, "->")
     .replace(/[  ]/g, " ")
     .split("")
@@ -251,7 +272,7 @@ const pdfText = (t: string) =>
 
 function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
   const out: string[] = [];
-  for (const para of pdfText(text).split("\n")) {
+  for (const para of pdfText(text, true).split("\n")) {
     let line = "";
     for (const word of para.split(" ")) {
       const next = line ? `${line} ${word}` : word;

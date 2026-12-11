@@ -121,6 +121,14 @@ export type Booking = {
   offer: OfferSnapshot | null;
   offerResponse: OfferResponse;
   offerRespondedAt: string | null;
+  /**
+   * Group = one request for several Quartiere (e.g. a company needs 4). Every Quartier is its own
+   * booking (calendar, cleaning, access codes stay per Quartier); all of them carry the id of the
+   * first one (the lead) here. The lead holds the offer for the whole group. null = no group.
+   */
+  groupId: number | null;
+  /** Number of Quartiere the guest asked for (website form). */
+  rooms: number;
   createdAt: string;
   updatedAt: string;
   extras: BookingExtra[];
@@ -140,7 +148,21 @@ export type OfferSnapshot = {
   totalCents: number;
   depositCents: number;
   validUntil: string; // ISO date, last day the offer can be accepted
+  /** Group offers: one entry per Quartier (then apartment lists all names, totals are sums). */
+  items?: OfferItem[];
 };
+export type OfferItem = {
+  bookingId: number;
+  apartmentId: number;
+  apartment: string;
+  guests: number;
+  lines: { label: string; cents: number }[];
+  totalCents: number;
+  depositCents: number;
+};
+
+/** Members of a group other than the lead do not show up on their own on the Anfragen page. */
+export const isGroupMember = (b: Pick<Booking, "id" | "groupId">) => b.groupId != null && b.groupId !== b.id;
 
 /** Where a request stands; used for the columns on the Anfragen page. */
 export type RequestStage = "new" | "offered" | "accepted";

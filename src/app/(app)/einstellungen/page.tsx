@@ -202,6 +202,7 @@ export default async function SettingsPage() {
                 </div>
                 <div className="field"><label htmlFor="r-due">Zahlungsziel (Tage)</label><input id="r-due" name="dueDays" type="number" min={0} max={90} className="input" defaultValue={inv.dueDays} /></div>
                 <div className="field"><label htmlFor="r-prefix">Nummern-Präfix</label><input id="r-prefix" name="prefix" className="input" defaultValue={inv.prefix} maxLength={12} /><span className="muted small">z. B. {inv.prefix}{new Date().getFullYear()}-0001</span></div>
+                <div className="field" style={{ gridColumn: "span 2" }}><label htmlFor="r-bcc">Kopie jeder Rechnung an (BCC)</label><input id="r-bcc" name="bcc" type="email" className="input" defaultValue={inv.bcc} placeholder="z. B. Upload-Adresse des Steuerberaters" /><span className="muted small">Beim Senden einer Rechnung geht automatisch eine Kopie mit PDF an diese Adresse.</span></div>
                 <div className="field" style={{ gridColumn: "1 / -1" }}><label htmlFor="r-note">Standard-Hinweis auf der Rechnung</label><textarea id="r-note" name="note" className="textarea" rows={2} defaultValue={inv.note} /></div>
               </div>
               <p className="muted small">Die USt-Sätze sind Vorschläge und lassen sich je Position ändern (z. B. Aufenthalte über 6 Monate oft umsatzsteuerfrei). Bitte einmal mit dem Steuerberater abstimmen.</p>

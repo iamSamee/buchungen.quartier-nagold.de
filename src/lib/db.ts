@@ -206,7 +206,7 @@ const DEFAULT_RATES: [string, number, number, "night" | "month"][] = [
   ["Ab 6 Monaten", 180, 129000, "month"],
   ["Ab 9 Monaten", 270, 118000, "month"],
 ];
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 /**
  * Starting data: the 10 units from the website, prices and extras as listed there.
@@ -245,7 +245,7 @@ export function db(): DatabaseSync {
   const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (n === 0) transaction(d, () => seed(d));
   else if (version < 1) transaction(d, () => migrateToUnits(d));
-  if (version < 7) addColumns(d);
+  if (version < 8) addColumns(d);
   d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   instance = d;
   return d;
@@ -259,6 +259,7 @@ export const dataDir = () => DATA_DIR;
  * v2: VAT ID, access codes, "confirmation sent". v3: "review request sent". v4: salutation, greeting.
  * v5: call-to-action button of promotional emails. v6: cleaning job sent / done.
  * v7: offers (sent, snapshot, guest's answer); user roles and page permissions.
+ * v8: booking groups (one request for several Quartiere) and the number of Quartiere asked for.
  */
 function addColumns(d: DatabaseSync) {
   const add: [string, string, string][] = [
@@ -278,6 +279,8 @@ function addColumns(d: DatabaseSync) {
     ["bookings", "offer_responded_at", "TEXT"],
     ["users", "role", "TEXT NOT NULL DEFAULT 'admin'"],
     ["users", "pages", "TEXT NOT NULL DEFAULT ''"],
+    ["bookings", "group_id", "INTEGER"],
+    ["bookings", "rooms", "INTEGER NOT NULL DEFAULT 1"],
   ];
   for (const [table, name, def] of add) {
     const have = (d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === name);
@@ -352,14 +355,20 @@ function migrateToUnits(d: DatabaseSync) {
   for (let i = 1; i <= UNIT_COUNT; i++) d.prepare("UPDATE apartments SET sort = ? WHERE name = ?").run(i, `Quartier ${i}`);
 }
 
+let depth = 0;
+/** Runs fn in a transaction; nested calls become savepoints inside the outer one. */
 export function transaction<T>(d: DatabaseSync, fn: () => T): T {
-  d.exec("BEGIN IMMEDIATE");
+  const sp = `sp${depth}`;
+  d.exec(depth === 0 ? "BEGIN IMMEDIATE" : `SAVEPOINT ${sp}`);
+  depth++;
   try {
     const result = fn();
-    d.exec("COMMIT");
+    depth--;
+    d.exec(depth === 0 ? "COMMIT" : `RELEASE ${sp}`);
     return result;
   } catch (err) {
-    d.exec("ROLLBACK");
+    depth--;
+    d.exec(depth === 0 ? "ROLLBACK" : `ROLLBACK TO ${sp}; RELEASE ${sp}`);
     throw err;
   }
 }

@@ -57,6 +57,7 @@ npm run user -- add name@example.com "Vorname Nachname"
 | Anfragen | Board (Neu / Angebot gesendet / Angenommen) oder Liste mit Verfügbarkeit je Quartier: Angebot senden, bestätigen, reservieren oder ablehnen |
 | Buchungen | Kommend / aktuell / vergangen / storniert, Suche, Detailseite mit Verlauf und Notizen. Offene Anfragen erscheinen hier erst nach der Bestätigung |
 | Verfügbarkeit | Zeiträume sperren (Renovierung, Eigennutzung, Buchungen über andere Portale) |
+| Rechnungen | Rechnung aus der Buchung, PDF per E-Mail; optional automatische Kopie (BCC) an den Steuerberater (Einstellungen → Rechnungsdaten) |
 | Preise & Extras | Quartiere, Preisstaffeln nach Aufenthaltsdauer (Nacht/Monat, pro Person oder pauschal), Saisonpreise, Zusatzleistungen |
 
 Status: **Anfrage** → **Reserviert** (blockiert den Zeitraum) → **Bestätigt**;
@@ -128,6 +129,21 @@ Ein offenes Angebot blockiert das Quartier nicht (wer zuerst annimmt, bekommt
 es); die Auswahl zeigt „angeboten an …“. Erneut senden fragt vorher nach und
 macht die Buttons der alten E-Mail ungültig. Vorlage (Betreff, Text,
 Gültigkeit in Tagen, Standard 7) unter Einstellungen → Angebote.
+
+### Mehrere Quartiere in einer Anfrage
+
+Fragt ein Gast mehrere Quartiere an (Website-Feld `rooms`, z. B. eine Firma mit 4
+Monteuren), zeigt die Anfrage „4 Quartiere gewünscht“. **In 4 Quartiere aufteilen**
+legt pro Quartier eine eigene Anfrage an (gleicher Gast, gleicher Zeitraum, Personen
+verteilt), alle in einer Gruppe. **+ Weiteres Quartier** geht auch bei telefonischen
+Anfragen. Auf der Buchungsseite unter „Quartiere“ jedem Teil ein Quartier zuteilen.
+
+- Ein Angebot für alle: jedes Quartier mit Preis, dazu Gesamtpreis und Kaution.
+  Gesendet wird von der ersten Anfrage der Gruppe (Hauptanfrage).
+- Ein Klick auf „Annehmen“ bestätigt alle Quartiere zusammen. Geht das bei einem
+  nicht (belegt oder geändert), warten alle unter „Angenommen“; dann „Alle bestätigen“.
+- Kalender, Reinigung, Zugangscodes und Buchungsbestätigung bleiben pro Quartier.
+- Eine Rechnung für alle Quartiere der Gruppe (abgelegt bei der Hauptanfrage).
 
 ## Löschen
 

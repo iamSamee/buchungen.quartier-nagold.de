@@ -5,7 +5,7 @@ import { isAdmin } from "@/lib/permissions";
 import { deleteInvoiceAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/forms";
 import { formatDate, formatDateTime } from "@/lib/dates";
-import { getInvoice, invoiceEmail, invoiceTotals, missingIssuerFields } from "@/lib/invoices";
+import { getInvoice, getInvoiceSettings, invoiceEmail, invoiceTotals, missingIssuerFields } from "@/lib/invoices";
 import { mailConfigured } from "@/lib/mail";
 import { formatMoney } from "@/lib/pricing";
 import { getBooking } from "@/lib/repo";
@@ -110,6 +110,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                 <p className="alert alert-warning small">E-Mail-Versand ist auf dem Server noch nicht eingerichtet (SMTP). PDF herunterladen und selbst versenden.</p>
               ) : (
                 <SendInvoiceForm
+                  taxBcc={getInvoiceSettings().bcc}
                   id={inv.id}
                   to={inv.sentTo || inv.recipientEmail}
                   subject={mail.subject}

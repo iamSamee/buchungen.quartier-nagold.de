@@ -4,16 +4,17 @@ import { requireBookings } from "@/lib/auth";
 import { canSee, isAdmin } from "@/lib/permissions";
 import { formatDate, formatDateTime, nightsBetween, nightsLabel } from "@/lib/dates";
 import { calculateQuote, formatMoney } from "@/lib/pricing";
-import { getBooking, guestName, listApartments, listEvents, listRates, listSeasons } from "@/lib/repo";
+import { getBooking, groupMembers, guestName, listApartments, listEvents, listRates, listSeasons } from "@/lib/repo";
 import { availabilityFor } from "@/lib/view";
 import { invoicesForBooking } from "@/lib/invoices";
 import { INVOICE_STATUS_LABEL } from "@/lib/types";
 import { addNote, removeBooking, sendCleaningJobAction, sendConfirmationAction, sendOfferAction } from "@/app/actions";
-import { buildOffer, offerBox, offerDraft, OFFER_TOKEN } from "@/lib/offers";
+import { buildGroupOffer, offerBox, offerDraft, offerLead, OFFER_TOKEN } from "@/lib/offers";
 import { CODES_TOKEN, confirmationDraft } from "@/lib/confirmation";
 import { guestFolderInfo } from "@/lib/guestFolder";
 import { ApartmentDot, PageHead, PaymentBadge, StatusBadge } from "@/components/ui";
 import { StatusActions } from "@/components/StatusActions";
+import { GroupPanel } from "@/components/GroupPanel";
 import { ActionForm, ConfirmButton, ResendGuardButton } from "@/components/forms";
 
 export const metadata = { title: "Buchung" };
@@ -29,15 +30,21 @@ export default async function BookingPage({ params, searchParams }: {
   if (!b) notFound();
   const sp = await searchParams;
   const saved = sp.gespeichert;
-  // Offer preview with today's prices for the assigned Quartier (requests only).
-  const offerPreview = b.status === "request" && b.apartmentId ? buildOffer(b, b.apartmentId) : null;
+  // Several Quartiere in one request: the lead holds the offer (and the invoice) for all of them.
+  const members = groupMembers(b);
+  const isGroup = members.length > 1;
+  const lead = offerLead(b);
+  const isLead = lead.id === b.id;
+  // Offer preview with today's prices for the assigned Quartier(e) (requests only).
+  const group = b.status === "request" && isLead ? buildGroupOffer(b) : null;
+  const offerPreview = group?.offer ?? null;
   const offerText = offerPreview ? offerDraft(b, offerPreview) : null;
   const apt = listApartments().find((a) => a.id === b.apartmentId);
   const nights = nightsBetween(b.arrival, b.departure);
   const quote = calculateQuote({ ...b, rates: listRates(), seasons: listSeasons() });
   const events = listEvents(b.id);
   const outstanding = Math.max(0, b.totalCents - b.paidCents);
-  const invoices = invoicesForBooking(b.id);
+  const invoices = invoicesForBooking(lead.id);
   const folder = guestFolderInfo();
   const draft = confirmationDraft(b, !!folder);
 
@@ -56,9 +63,9 @@ export default async function BookingPage({ params, searchParams }: {
           <>
             <Link href={`/kalender?m=${b.arrival.slice(0, 7)}`} className="btn">Im Kalender</Link>
             {b.status === "request" ? (
-              <a href="#angebot" className="btn">Angebot senden</a>
+              <a href={isLead ? "#angebot" : `/buchungen/${lead.id}#angebot`} className="btn">Angebot senden</a>
             ) : invoicesAllowed ? (
-              <Link href={`/buchungen/${b.id}/rechnung`} className="btn">Rechnung erstellen</Link>
+              <Link href={`/buchungen/${lead.id}/rechnung`} className="btn">Rechnung erstellen</Link>
             ) : null}
             <Link href={`/buchungen/${b.id}/bearbeiten`} className="btn btn-primary">Bearbeiten</Link>
           </>
@@ -108,13 +115,25 @@ export default async function BookingPage({ params, searchParams }: {
             </div>
           </section>
 
-          <section className="card">
-            <div className="card-head"><h2>Status & Quartier</h2></div>
-            <div className="card-body">
-              <StatusActions id={b.id} status={b.status} guests={b.guests} apartmentId={b.apartmentId} apartments={availabilityFor(b.arrival, b.departure, b.id)}
-                offerSentAt={b.offerSentAt} hasEmail={!!b.email} />
-            </div>
-          </section>
+          {isGroup && (
+            <section className="card" id="quartiere">
+              <div className="card-head"><h2>Quartiere ({members.length})</h2><span className="muted small">eine Anfrage, ein Angebot, eine Rechnung</span></div>
+              <div className="card-body">
+                <GroupPanel current={b.id} members={members} rooms={lead.rooms} />
+              </div>
+            </section>
+          )}
+
+          {!(isGroup && b.status === "request") && (
+            <section className="card">
+              <div className="card-head"><h2>Status & Quartier</h2></div>
+              <div className="card-body stack">
+                <StatusActions id={b.id} status={b.status} guests={b.guests} apartmentId={b.apartmentId} apartments={availabilityFor(b.arrival, b.departure, b.id)}
+                  offerSentAt={b.offerSentAt} hasEmail={!!b.email} />
+                {!isGroup && b.status === "request" && <GroupPanel current={b.id} members={members} rooms={b.rooms} />}
+              </div>
+            </section>
+          )}
 
           {(b.status === "request" || b.offerSentAt) && (
             <section className="card" id="angebot">
@@ -134,7 +153,15 @@ export default async function BookingPage({ params, searchParams }: {
                 {b.offerResponse === "accepted" && b.status === "request" && (
                   <p className="alert alert-warning small">Der Gast hat angenommen. Die Buchung wurde nicht automatisch bestätigt, weil sich die Anfrage seit dem Angebot geändert hat oder das Quartier inzwischen belegt ist. Bitte oben bei „Status & Quartier“ prüfen und bestätigen.</p>
                 )}
-                {b.status === "request" && !b.apartmentId && <p className="muted small">Bitte zuerst oben ein Quartier wählen. Dann erscheint hier die Vorschau des Angebots.</p>}
+                {!isLead && (
+                  <p className="small">Diese Anfrage gehört zu einer Anfrage mit {members.length} Quartieren. Das Angebot für alle geht über die <Link href={`/buchungen/${lead.id}#angebot`}>Hauptanfrage {lead.ref}</Link>.</p>
+                )}
+                {group && !group.offer && (
+                  <div className="small">
+                    <p className="muted" style={{ marginBottom: 4 }}>Vor dem Angebot noch offen:</p>
+                    <ul style={{ margin: 0, paddingLeft: 18 }}>{[...new Set(group.problems)].map((p) => <li key={p}>{p}</li>)}</ul>
+                  </div>
+                )}
                 {offerPreview && offerText && (
                   <ActionForm action={sendOfferAction}>
                     <input type="hidden" name="id" value={b.id} />
@@ -307,7 +334,8 @@ export default async function BookingPage({ params, searchParams }: {
             )}
             <div className="card-body">
               {invoices.length === 0 && <p className="muted small" style={{ marginBottom: 10 }}>Noch keine Rechnung. Positionen und Empfänger werden aus der Buchung übernommen.</p>}
-              <Link href={`/buchungen/${b.id}/rechnung`} className="btn btn-sm btn-primary">{invoices.some((i) => i.status !== "cancelled") ? "Weitere Rechnung erstellen" : "Rechnung erstellen"}</Link>
+              {isGroup && <p className="muted small" style={{ marginBottom: 10 }}>Eine Rechnung für alle {members.length} Quartiere dieser Anfrage.</p>}
+              <Link href={`/buchungen/${lead.id}/rechnung`} className="btn btn-sm btn-primary">{invoices.some((i) => i.status !== "cancelled") ? "Weitere Rechnung erstellen" : "Rechnung erstellen"}</Link>
             </div>
           </section>}
 

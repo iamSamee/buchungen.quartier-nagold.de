@@ -19,7 +19,8 @@ import { withCodes } from "@/lib/confirmation";
 import { canSee, PAGES, PAGE_KEYS, type PageKey, type Role } from "@/lib/permissions";
 import { BLOCKING_STATUSES, normalizeSalutation, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
 
-const str = (fd: FormData, k: string, max = 2000) => String(fd.get(k) ?? "").trim().slice(0, max);
+// Textareas send CRLF line breaks; keep plain \n everywhere (PDF fonts cannot encode \r).
+const str = (fd: FormData, k: string, max = 2000) => String(fd.get(k) ?? "").replace(/\r\n?/g, "\n").trim().slice(0, max);
 const int = (fd: FormData, k: string, fallback = 0) => {
   const v = Math.trunc(Number(fd.get(k)));
   return isFinite(v) ? v : fallback;
@@ -244,6 +245,93 @@ export async function sendOfferAction(_prev: FormState, fd: FormData): Promise<F
     refreshAll();
     return { error: `Angebot nicht gesendet: ${(err as Error).message}` };
   }
+}
+
+// --- Several Quartiere in one request (booking groups, see Booking.groupId) ------------------
+const groupLead = (id: number) => {
+  const b = repo.getBooking(id);
+  return b ? offers.offerLead(b) : null;
+};
+
+/** Adds one more Quartier (a linked request with the same guest and dates) to the request. */
+export async function addGroupMemberAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const lead = groupLead(int(fd, "id"));
+  if (!lead || lead.status !== "request") return { error: "Quartiere können nur bei offenen Anfragen hinzugefügt werden." };
+  if (repo.groupMembers(lead).length >= 10) return { error: "Mehr als 10 Quartiere pro Anfrage sind nicht möglich." };
+  repo.addGroupMember(lead.id, 1);
+  refreshAll();
+  return { ok: "Weiteres Quartier hinzugefügt. Bitte unten ein Quartier zuteilen." };
+}
+
+/** Splits the request into as many Quartiere as the guest asked for, with the persons spread over them. */
+export async function splitGroupAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const lead = groupLead(int(fd, "id"));
+  if (!lead || lead.status !== "request") return { error: "Nur bei offenen Anfragen möglich." };
+  const have = repo.groupMembers(lead).length;
+  const want = Math.min(10, Math.max(lead.rooms, int(fd, "rooms", lead.rooms)));
+  if (want <= have) return { ok: "Die Anfrage hat bereits so viele Quartiere." };
+  // Spread the persons: 5 persons in 2 Quartiere → 3 + 2 (at least 1 each). Only on the first split.
+  const sizes = Array.from({ length: want }, (_, i) => Math.max(1, Math.floor(lead.guests / want) + (i < lead.guests % want ? 1 : 0)));
+  if (have === 1 && sizes[0] !== lead.guests) repo.updateBooking(lead.id, { ...repo.toInput(lead), guests: sizes[0] }, `Personen auf ${want} Quartiere verteilt`);
+  for (let i = have; i < want; i++) repo.addGroupMember(lead.id, have === 1 ? sizes[i] : 1);
+  refreshAll();
+  return { ok: `Die Anfrage hat jetzt ${want} Quartiere. Bitte jedem ein Quartier zuteilen.` };
+}
+
+export async function removeGroupMemberAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const b = repo.getBooking(int(fd, "id"));
+  if (!b || b.status !== "request") return { error: "Nur offene Anfragen können entfernt werden." };
+  try {
+    repo.removeGroupMember(b.id);
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+  refreshAll();
+  return { ok: "Quartier aus der Anfrage entfernt." };
+}
+
+/** Picks the Quartier for one part of a group request (not yet confirmed). */
+export async function assignApartmentAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const b = repo.getBooking(int(fd, "id"));
+  if (!b || b.status !== "request") return { error: "Nur bei offenen Anfragen möglich." };
+  const apt = repo.listApartments().find((a) => a.id === int(fd, "apartmentId"));
+  if (!apt) return { error: "Bitte ein Quartier wählen." };
+  const conflicts = repo.findConflicts(apt.id, b.arrival, b.departure, b.id);
+  if (conflicts.length) return { error: conflictText(conflicts) };
+  if (repo.groupMembers(b).some((m) => m.id !== b.id && m.apartmentId === apt.id)) return { error: `${apt.name} ist in dieser Anfrage schon gewählt.` };
+  repo.updateBooking(b.id, { ...repo.toInput(b), apartmentId: apt.id }, `Quartier zugeteilt: ${apt.name}`);
+  refreshAll();
+  return { ok: `${apt.name} zugeteilt.` };
+}
+
+/** Confirm or decline all open Quartiere of a group at once (e.g. after the guest accepted). */
+export async function groupStatusAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const lead = groupLead(int(fd, "id"));
+  const status = str(fd, "status") as BookingStatus;
+  if (!lead || !["confirmed", "declined"].includes(status)) return { error: "Aktion nicht möglich." };
+  const open = repo.groupMembers(lead).filter((m) => m.status === "request" || m.status === "option");
+  if (!open.length) return { error: "In dieser Anfrage ist nichts mehr offen." };
+  if (status === "confirmed") {
+    const used = new Set<number>();
+    for (const m of open) {
+      if (!m.apartmentId) return { error: "Bitte zuerst jedem Teil der Anfrage ein Quartier zuteilen." };
+      if (used.has(m.apartmentId)) return { error: "Ein Quartier ist doppelt gewählt." };
+      used.add(m.apartmentId);
+      const conflicts = repo.findConflicts(m.apartmentId, m.arrival, m.departure, m.id);
+      if (conflicts.length) return { error: conflictText(conflicts) };
+    }
+  }
+  const apts = new Map(repo.listApartments().map((a) => [a.id, a.name]));
+  for (const m of open) {
+    repo.setBookingStatus(m.id, status, m.apartmentId, `Status: ${STATUS_LABEL[m.status]} → ${STATUS_LABEL[status]}${status === "confirmed" ? ` (${apts.get(m.apartmentId as number)})` : ""}`);
+  }
+  refreshAll();
+  return { ok: `${open.length} ${open.length === 1 ? "Quartier" : "Quartiere"}: ${STATUS_LABEL[status]}` };
 }
 
 export async function saveOfferSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
@@ -590,11 +678,13 @@ export async function sendInvoiceAction(_prev: FormState, fd: FormData): Promise
   const text = str(fd, "text", 5000);
   if (!validEmail(to)) return { error: "Bitte eine gültige Empfänger-Adresse angeben." };
   if (!subject || !text) return { error: "Bitte Betreff und Text ausfüllen." };
+  const taxBcc = invoices.getInvoiceSettings().bcc;
+  const bcc = [fd.get("copy") === "on" ? user.email : "", fd.get("taxCopy") === "on" ? taxBcc : ""].filter(Boolean);
   try {
     const pdf = await invoices.renderInvoicePdf(inv);
     await sendMail({
       to,
-      bcc: fd.get("copy") === "on" ? user.email : undefined,
+      bcc: bcc.length ? bcc.join(", ") : undefined,
       replyTo: inv.issuer.email || undefined,
       subject,
       text: text + reviewText(repo.googleReviewUrl()),
@@ -649,6 +739,8 @@ export async function saveInvoiceSettingsAction(_prev: FormState, fd: FormData):
   const vat = (k: string, fallback: number) => (VAT_RATES.includes(int(fd, k, fallback)) ? int(fd, k, fallback) : fallback);
   const email = str(fd, "email", 200);
   if (email && !validEmail(email)) return { error: "Die E-Mail-Adresse sieht nicht vollständig aus." };
+  const bcc = str(fd, "bcc", 200);
+  if (bcc && !validEmail(bcc)) return { error: "Die Adresse für die Rechnungskopie sieht nicht vollständig aus." };
   invoices.saveIssuer({
     name: str(fd, "name", 120),
     owner: str(fd, "owner", 120),
@@ -669,6 +761,7 @@ export async function saveInvoiceSettingsAction(_prev: FormState, fd: FormData):
     vatAccommodation: vat("vatAccommodation", 7),
     vatExtras: vat("vatExtras", 19),
     note: str(fd, "note", 1000),
+    bcc,
   });
   refreshAll();
   return { ok: "Rechnungsdaten gespeichert." };
