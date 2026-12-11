@@ -9,6 +9,7 @@ import { formatMoney } from "@/lib/pricing";
 import { availabilityFor } from "@/lib/view";
 import type { BookingRow } from "@/lib/repo";
 import { ActionForm } from "./forms";
+import { AutoSubmitSelect } from "./AutoSubmitSelect";
 import { StatusBadge } from "./ui";
 
 type Member = BookingRow;
@@ -52,8 +53,8 @@ export function GroupPanel({ current, members, rooms }: { current: number; membe
                     <ActionForm action={assignApartmentAction} className="grow">
                       <input type="hidden" name="id" value={m.id} />
                       <div className="row" style={{ gap: 6 }}>
-                        <select name="apartmentId" className="select" defaultValue={m.apartmentId ?? ""} aria-label={`Quartier für Teil ${i + 1}`} required style={{ flex: 1, width: "auto" }}>
-                          <option value="">Quartier wählen …</option>
+                        <AutoSubmitSelect key={m.apartmentId ?? "none"} name="apartmentId" className="select" defaultValue={m.apartmentId ?? ""} aria-label={`Quartier für Teil ${i + 1}`} required style={{ flex: 1, width: "auto" }}>
+                          <option value="">Bitte Quartier wählen …</option>
                           {apartments.map((a) => {
                             const elsewhere = used.has(a.id) && used.get(a.id) !== m.id;
                             return (
@@ -63,8 +64,7 @@ export function GroupPanel({ current, members, rooms }: { current: number; membe
                               </option>
                             );
                           })}
-                        </select>
-                        <button className="btn btn-sm">Zuteilen</button>
+                        </AutoSubmitSelect>
                       </div>
                     </ActionForm>
                     {i > 0 && (

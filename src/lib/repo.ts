@@ -285,6 +285,31 @@ export function addGroupMember(leadId: number, guests: number): number {
   });
 }
 
+/**
+ * Splits a request into `want` Quartiere (one linked request each). Persons are spread on the
+ * first split (5 in 2 → 3 + 2), at least 1 per Quartier; if the guest asked for more Quartiere
+ * than persons, an internal note says so (please check before sending the offer).
+ */
+export function splitIntoGroup(leadId: number, want: number) {
+  transaction(db(), () => {
+    const lead = getBooking(leadId);
+    if (!lead) return;
+    const have = groupMembers(lead).length;
+    want = Math.min(10, want);
+    if (want <= have) return;
+    if (have === 1) {
+      const sizes = Array.from({ length: want }, (_, i) => Math.max(1, Math.floor(lead.guests / want) + (i < lead.guests % want ? 1 : 0)));
+      const note = lead.guests < want ? `Laut Anfrage ${lead.guests} ${lead.guests === 1 ? "Person" : "Personen"} für ${want} Quartiere: bitte Personen je Quartier prüfen (Preis ist pro Person).` : "";
+      if (sizes[0] !== lead.guests || note) {
+        updateBooking(lead.id, { ...toInput(lead), guests: sizes[0], notes: [lead.notes, note].filter(Boolean).join("\n") }, `Anfrage auf ${want} Quartiere aufgeteilt`);
+      }
+      for (let i = 1; i < want; i++) addGroupMember(lead.id, sizes[i]);
+    } else {
+      for (let i = have; i < want; i++) addGroupMember(lead.id, 1);
+    }
+  });
+}
+
 /** Takes a Quartier out of the group again (the booking itself is deleted: it was only a copy of the request). */
 export function removeGroupMember(id: number) {
   const b = getBooking(id);

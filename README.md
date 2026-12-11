@@ -133,10 +133,11 @@ Gültigkeit in Tagen, Standard 7) unter Einstellungen → Angebote.
 ### Mehrere Quartiere in einer Anfrage
 
 Fragt ein Gast mehrere Quartiere an (Website-Feld `rooms`, z. B. eine Firma mit 4
-Monteuren), zeigt die Anfrage „4 Quartiere gewünscht“. **In 4 Quartiere aufteilen**
-legt pro Quartier eine eigene Anfrage an (gleicher Gast, gleicher Zeitraum, Personen
-verteilt), alle in einer Gruppe. **+ Weiteres Quartier** geht auch bei telefonischen
-Anfragen. Auf der Buchungsseite unter „Quartiere“ jedem Teil ein Quartier zuteilen.
+Monteuren), wird die Anfrage beim Eingang automatisch aufgeteilt: pro Quartier eine
+eigene Anfrage (gleicher Gast, gleicher Zeitraum, Personen verteilt, mindestens 1 je
+Quartier), alle in einer Gruppe. Ältere Anfragen: **In 4 Quartiere aufteilen**.
+**+ Weiteres Quartier** geht auch bei telefonischen Anfragen. Auf der Buchungsseite
+unter „Quartiere“ jedem Teil ein Quartier wählen (wird sofort gespeichert).
 
 - Ein Angebot für alle: jedes Quartier mit Preis, dazu Gesamtpreis und Kaution.
   Gesendet wird von der ersten Anfrage der Gruppe (Hauptanfrage).

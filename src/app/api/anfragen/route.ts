@@ -14,7 +14,7 @@
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isIsoDate, nightsBetween } from "@/lib/dates";
-import { createBooking, getSetting, setRooms } from "@/lib/repo";
+import { createBooking, getSetting, setRooms, splitIntoGroup } from "@/lib/repo";
 import { normalizeSalutation } from "@/lib/types";
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
@@ -82,7 +82,11 @@ export async function POST(request: Request) {
     },
     rooms > 1 ? `Anfrage über die Website eingegangen (${rooms} Quartiere)` : "Anfrage über die Website eingegangen",
   );
-  if (rooms > 1) setRooms(id, rooms);
+  if (rooms > 1) {
+    // Several Quartiere: split right away into one linked request per Quartier (see Booking.groupId).
+    setRooms(id, rooms);
+    splitIntoGroup(id, rooms);
+  }
   return json(201, { success: true, id });
 }
 

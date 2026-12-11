@@ -272,10 +272,7 @@ export async function splitGroupAction(_prev: FormState, fd: FormData): Promise<
   const have = repo.groupMembers(lead).length;
   const want = Math.min(10, Math.max(lead.rooms, int(fd, "rooms", lead.rooms)));
   if (want <= have) return { ok: "Die Anfrage hat bereits so viele Quartiere." };
-  // Spread the persons: 5 persons in 2 Quartiere → 3 + 2 (at least 1 each). Only on the first split.
-  const sizes = Array.from({ length: want }, (_, i) => Math.max(1, Math.floor(lead.guests / want) + (i < lead.guests % want ? 1 : 0)));
-  if (have === 1 && sizes[0] !== lead.guests) repo.updateBooking(lead.id, { ...repo.toInput(lead), guests: sizes[0] }, `Personen auf ${want} Quartiere verteilt`);
-  for (let i = have; i < want; i++) repo.addGroupMember(lead.id, have === 1 ? sizes[i] : 1);
+  repo.splitIntoGroup(lead.id, want);
   refreshAll();
   return { ok: `Die Anfrage hat jetzt ${want} Quartiere. Bitte jedem ein Quartier zuteilen.` };
 }
