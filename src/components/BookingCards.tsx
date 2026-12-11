@@ -8,7 +8,7 @@ import { createContext, startTransition, useActionState, useCallback, useContext
 import type { FormState } from "@/app/actions";
 import { ExtrasEditor } from "@/components/ExtrasEditor";
 import { formatDate, nightsBetween, nightsLabel, overlaps } from "@/lib/dates";
-import { calculateQuote, centsToInput, formatMoney, parseMoney } from "@/lib/pricing";
+import { calculateQuote, centsToInput, extraMultiplier, formatMoney, parseMoney } from "@/lib/pricing";
 import { BLOCKING_STATUSES, PAYMENT_LABEL, STATUS_LABEL, type Apartment, type BookingExtra, type BookingStatus, type Extra, type PaymentStatus, type Rate, type Season } from "@/lib/types";
 import type { Occupied } from "@/components/BookingEditor";
 
@@ -262,27 +262,25 @@ export function GroupStayFields({ arrival: a0, departure: d0, parts, current, ap
           <span>Gesamt neu <b className="num">{formatMoney(total)}</b></span>
         </div>
       </div>
-      <p className="muted small" style={{ margin: 0 }}>Zusatzleistungen und manuelle Preise stehen bei „Preis & Zahlung“ auf der Seite des jeweiligen Teils.</p>
+      <p className="muted small" style={{ margin: 0 }}>Zusatzleistungen und manuelle Preise stehen in den eigenen Karten auf der Seite des jeweiligen Teils.</p>
     </div>
   );
 }
 
-/** Manual price, extras and payment of one booking, with the live total. */
-export function PriceFields({ booking, rates, seasons, catalog }: {
+/** Manual price and payment of one booking, with the live total. */
+export function PriceFields({ booking, rates, seasons }: {
   booking: { arrival: string; departure: string; guests: number; apartmentId: number | null; extras: BookingExtra[]; priceOverrideCents: number | null;
     paymentStatus: PaymentStatus; paidCents: number; depositCents: number };
-  rates: Rate[]; seasons: Season[]; catalog: Extra[];
+  rates: Rate[]; seasons: Season[];
 }) {
-  const [extras, setExtras] = useState<BookingExtra[]>(booking.extras);
+  const extras = booking.extras;
   const [overrideOn, setOverrideOn] = useState(booking.priceOverrideCents != null);
   const [overrideText, setOverrideText] = useState(centsToInput(booking.priceOverrideCents));
-  const nights = nightsBetween(booking.arrival, booking.departure);
   const overrideCents = overrideOn ? parseMoney(overrideText) : null;
   const quote = calculateQuote({ ...booking, extras, priceOverrideCents: overrideCents, rates, seasons });
 
   return (
     <>
-      <input type="hidden" name="extras" value={JSON.stringify(extras)} />
       <input type="hidden" name="priceOverride" value={overrideOn ? overrideText : ""} />
       <div className="price-lines">
         {quote.lines.map((l, i) => (
@@ -301,8 +299,6 @@ export function PriceFields({ booking, rates, seasons, catalog }: {
           <span className="muted small">Berechnet wären {formatMoney(quote.calculatedAccommodationCents)}. Zusatzleistungen kommen dazu.</span>
         </div>
       )}
-      <p className="label" style={{ margin: "4px 0 0" }}>Zusatzleistungen</p>
-      <ExtrasEditor extras={extras} setExtras={setExtras} catalog={catalog} nights={nights} guests={booking.guests} />
       <p className="label" style={{ margin: "4px 0 0" }}>Zahlung</p>
       <div className="field">
         <label htmlFor="p-paymentStatus">Status</label>
@@ -320,6 +316,23 @@ export function PriceFields({ booking, rates, seasons, catalog }: {
           <input id="p-deposit" name="deposit" className="input" inputMode="decimal" defaultValue={centsToInput(booking.depositCents)} />
         </div>
       </div>
+    </>
+  );
+}
+
+/** Extras of one booking (Endreinigung, Bettwäsche …), from the catalog or custom. */
+export function ExtrasFields({ booking, catalog }: {
+  booking: { arrival: string; departure: string; guests: number; extras: BookingExtra[] }; catalog: Extra[];
+}) {
+  const [extras, setExtras] = useState<BookingExtra[]>(booking.extras);
+  const nights = nightsBetween(booking.arrival, booking.departure);
+  const sum = extras.reduce((t, e) => t + e.priceCents * e.quantity * extraMultiplier(e.unit, Math.max(0, nights), Math.max(1, booking.guests)), 0);
+  return (
+    <>
+      <input type="hidden" name="extras" value={JSON.stringify(extras)} />
+      {catalog.length === 0 && <p className="muted small" style={{ margin: 0 }}>Feste Leistungen mit Preis lassen sich unter „Preise & Extras“ anlegen. Hier geht auch eine eigene Leistung.</p>}
+      <ExtrasEditor extras={extras} setExtras={setExtras} catalog={catalog} nights={nights} guests={booking.guests} />
+      {extras.length > 0 && <p className="small" style={{ margin: 0, textAlign: "right" }}>Zusatzleistungen gesamt <b className="num">{formatMoney(sum)}</b></p>}
     </>
   );
 }

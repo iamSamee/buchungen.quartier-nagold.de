@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { requirePage } from "@/lib/auth";
 import { addMonths, firstOfMonth, formatDate, formatMonth, isMonth, monthDays, monthOf, nightsBetween, nightsLabel, todayIso, WEEKDAYS_SHORT, weekday } from "@/lib/dates";
 import { guestName, listApartments, listBlocks, listBookingsInRange, type BookingRow } from "@/lib/repo";
-import { STATUS_LABEL } from "@/lib/types";
+import { STATUS_LABEL, bookingPath } from "@/lib/types";
 import { ApartmentDot, PageHead, StatusBadge } from "@/components/ui";
 import { Icon } from "@/components/Icons";
 
@@ -80,7 +80,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       key: `b${b.id}`,
       start: b.arrival,
       end: b.departure,
-      href: `/buchungen/${b.id}`,
+      href: bookingPath(b),
       className: b.status,
       color,
       title: guestName(b),
@@ -188,7 +188,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             {agenda.map((b) => {
               const a = b.apartmentId ? aptById.get(b.apartmentId) : undefined;
               return (
-                <Link key={b.id} href={`/buchungen/${b.id}`} className="list-item">
+                <Link key={b.id} href={bookingPath(b)} className="list-item">
                   {a && <ApartmentDot color={a.color} />}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{guestName(b)} <span className="muted small">· {a?.name}</span></div>

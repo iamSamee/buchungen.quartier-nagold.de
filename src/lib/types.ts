@@ -161,6 +161,10 @@ export type OfferItem = {
   depositCents: number;
 };
 
+/** Requests (open or declined) live under "Anfragen"; everything that became a booking under "Buchungen". */
+export const bookingPath = (b: Pick<Booking, "id" | "status">) =>
+  `/${b.status === "request" || b.status === "declined" ? "anfragen" : "buchungen"}/${b.id}`;
+
 /** Members of a group other than the lead do not show up on their own on the Anfragen page. */
 export const isGroupMember = (b: Pick<Booking, "id" | "groupId">) => b.groupId != null && b.groupId !== b.id;
 

@@ -87,7 +87,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
               <div>
                 <div className="row">
                   {admin && <input type="checkbox" name="id" value={b.id} form="bulk-delete" aria-label={`${guestName(b)} auswählen`} />}
-                  <Link href={`/buchungen/${b.id}`} style={{ fontWeight: 650, fontSize: 16, color: "var(--text)" }}>{guestName(b)}</Link>
+                  <Link href={`/anfragen/${b.id}`} style={{ fontWeight: 650, fontSize: 16, color: "var(--text)" }}>{guestName(b)}</Link>
                   {b.company && b.firstName && <span className="muted">· {b.company}</span>}
                   {b.inquiryType && <span className="badge">{TYPE_LABEL[b.inquiryType] ?? b.inquiryType}</span>}
                   <RoomsBadge b={b} members={groups.get(b.id)} />
@@ -108,7 +108,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                 <div className="row small" style={{ marginTop: 12 }}>
                   <span className="muted">Richtpreis: {quotes.length ? formatMoney(Math.min(...quotes)) : "–"}</span>
                   <span className="spacer" />
-                  <Link href={`/buchungen/${b.id}`}>Details & bearbeiten</Link>
+                  <Link href={`/anfragen/${b.id}`}>Details & bearbeiten</Link>
                 </div>
               </div>
               <div>
@@ -122,7 +122,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                 {groups.get(b.id) || b.rooms > 1 ? (
                   <p className="small">
                     {groups.get(b.id) ? <GroupApartments members={groups.get(b.id)!} /> : <>Der Gast möchte {b.rooms} Quartiere.</>}{" "}
-                    <Link href={`/buchungen/${b.id}#aufenthalt`}>Quartiere zuteilen und Angebot senden</Link>
+                    <Link href={`/anfragen/${b.id}#aufenthalt`}>Quartiere zuteilen und Angebot senden</Link>
                   </p>
                 ) : (
                   <StatusActions id={b.id} status={b.status} guests={b.guests} apartmentId={b.apartmentId} apartments={apartments} offerSentAt={b.offerSentAt} hasEmail={!!b.email} />
@@ -171,7 +171,7 @@ function Board({ requests, groups }: { requests: BookingRow[]; groups: Map<numbe
               const guests = members ? members.reduce((t, m) => t + m.guests, 0) : b.guests;
               const expired = !!b.offer && col.stage === "offered" && today > b.offer.validUntil;
               return (
-                <Link key={b.id} href={`/buchungen/${b.id}${col.stage !== "new" ? "" : members || b.rooms > 1 ? "#aufenthalt" : "#angebot"}`} className="board-card">
+                <Link key={b.id} href={`/anfragen/${b.id}${col.stage !== "new" ? "" : members || b.rooms > 1 ? "#aufenthalt" : "#angebot"}`} className="board-card">
                   <div className="row" style={{ gap: 6 }}>
                     <b>{guestName(b)}</b>
                     {b.company && b.firstName && <span className="muted small">· {b.company}</span>}

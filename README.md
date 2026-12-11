@@ -156,12 +156,17 @@ einen Button **Ändern** und ein eigenes **Speichern**:
 |---|---|---|
 | Aufenthalt & Quartiere | An-/Abreise, Personen, Quartier, mit Live-Preis und Belegung | Zeitraum für alle, Quartier und Personen je Teil |
 | Gast | Name, Firma, Kontakt, USt-IdNr., Rechnungsadresse, Notizen | Für alle Teile (Notizen nur für diesen) |
-| Preis & Zahlung | Manueller Preis, Zusatzleistungen, Zahlstatus, Bezahlt, Kaution | Pro Teil |
+| Zusatzleistungen | Endreinigung, Bettwäsche usw. aus „Preise & Extras“ oder eigene | Pro Teil |
+| Preis & Zahlung | Manueller Preis, Zahlstatus, Bezahlt, Kaution | Pro Teil |
 | Zugangscodes | Codes für die Buchungsbestätigung | Pro Teil |
 
 Solange eine Karte offen ist, sind Angebot, Bestätigung und Status gesperrt, damit
 nichts mit ungespeicherten Änderungen rausgeht. Links mit `#aufenthalt`, `#gast`,
-`#preis` oder `#zugangscodes` öffnen die Karte direkt. Alte Links auf
+`#extras`, `#preis` oder `#zugangscodes` öffnen die Karte direkt.
+
+Offene und abgelehnte Anfragen haben die Adresse `/anfragen/…` (Menü „Anfragen“).
+Sobald eine Anfrage reserviert oder bestätigt ist, liegt sie unter `/buchungen/…`.
+Falsche oder alte Links leiten automatisch weiter. Alte Links auf
 `/buchungen/…/bearbeiten` landen auf der Buchungsseite. Der Status wechselt über die
 Karte „Status“; neue Anfragen erfasst man weiter über **Anfrage erfassen**.
 

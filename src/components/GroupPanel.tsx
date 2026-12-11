@@ -5,6 +5,7 @@
  * Server component; the forms post to server actions.
  */
 import Link from "next/link";
+import { bookingPath } from "@/lib/types";
 import { addGroupMemberAction, groupStatusAction, removeGroupMemberAction, splitGroupAction } from "@/app/actions";
 import { formatMoney } from "@/lib/pricing";
 import { listApartments, type BookingRow } from "@/lib/repo";
@@ -41,7 +42,7 @@ export function GroupPanel({ current, members, rooms }: { current: number; membe
               <div key={m.id} className={`group-item${m.id === current ? " current" : ""}`}>
                 <div className="row" style={{ gap: 8 }}>
                   <b>{i + 1}.</b>
-                  {m.id === current ? <span className="muted small">diese Seite</span> : <Link href={`/buchungen/${m.id}`} className="small">{m.ref}</Link>}
+                  {m.id === current ? <span className="muted small">diese Seite</span> : <Link href={bookingPath(m)} className="small">{m.ref}</Link>}
                   <StatusBadge status={m.status} />
                   <span className="spacer" />
                   <span className="small">{m.guests} Pers.</span>

@@ -10,7 +10,7 @@ import { ResendGuardButton } from "@/components/forms";
 import { ExtrasEditor } from "@/components/ExtrasEditor";
 import { formatDate, formatDateTime, nightsBetween, nightsLabel, overlaps } from "@/lib/dates";
 import { calculateQuote, centsToInput, formatMoney, parseMoney } from "@/lib/pricing";
-import { BLOCKING_STATUSES, PAYMENT_LABEL, STATUS_LABEL, type Apartment, type BookingExtra, type BookingStatus, type Extra, type PaymentStatus, type Rate, type Salutation, type Season } from "@/lib/types";
+import { BLOCKING_STATUSES, PAYMENT_LABEL, STATUS_LABEL, type Apartment, type BookingExtra, type BookingStatus, type Extra, type PaymentStatus, type Rate, type Salutation, type Season, bookingPath } from "@/lib/types";
 
 export type Occupied = { apartmentId: number; start: string; end: string; label: string; bookingId: number | null };
 export type EditorBooking = {
@@ -308,7 +308,7 @@ export function BookingEditor({ booking, apartments, rates, seasons, catalog, oc
               label={booking.offerSentAt ? "Speichern & Angebot erneut senden" : "Speichern & Angebot senden"}
             />
           )}
-          <Link href={b.id ? `/buchungen/${b.id}` : "/buchungen"} className="btn btn-ghost">Abbrechen</Link>
+          <Link href={b.id ? bookingPath({ id: b.id, status: b.status }) : "/buchungen"} className="btn btn-ghost">Abbrechen</Link>
         </div>
         {b.status === "request" && !b.apartmentId && <p className="muted small">Für ein Angebot bitte zuerst ein Quartier wählen.</p>}
       </div>

@@ -317,7 +317,7 @@ async function notifyOwner(b: B, offer: OfferSnapshot, answer: "accepted" | "dec
   const to = issuer.email || fromAddress();
   if (!to) return;
   const guest = repo.guestName(b);
-  const link = `${appUrl()}/buchungen/${b.id}`;
+  const link = `${appUrl()}/${confirmed ? "buchungen" : "anfragen"}/${b.id}`;
   const what =
     answer === "declined"
       ? `${guest} hat das Angebot abgelehnt. Die Anfrage ist geschlossen.`

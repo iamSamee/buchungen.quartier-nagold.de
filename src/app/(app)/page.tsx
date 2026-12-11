@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { bookingPath } from "@/lib/types";
 import { requirePage } from "@/lib/auth";
 import { addDays, addMonths, firstOfMonth, formatDate, formatMonth, monthOf, nightsBetween, nightsLabel, todayIso, WEEKDAYS_SHORT, weekday } from "@/lib/dates";
 import { formatMoney } from "@/lib/pricing";
@@ -92,7 +93,7 @@ export default async function Dashboard() {
             ) : (
               <div className="list">
                 {requests.slice(0, 5).map((b) => (
-                  <Link key={b.id} href={`/buchungen/${b.id}`} className="list-item">
+                  <Link key={b.id} href={bookingPath(b)} className="list-item">
                     <DateChip iso={b.arrival} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="primary" style={{ fontWeight: 600 }}>{guestName(b)}{b.company && b.firstName ? ` · ${b.company}` : ""}</div>
@@ -118,7 +119,7 @@ export default async function Dashboard() {
                   const total = nightsBetween(b.arrival, b.departure);
                   const done = nightsBetween(b.arrival, today);
                   return (
-                    <Link key={b.id} href={`/buchungen/${b.id}`} className="list-item">
+                    <Link key={b.id} href={bookingPath(b)} className="list-item">
                       {a && <ApartmentDot color={a.color} />}
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 600 }}>{guestName(b)} <span className="muted small">· {a?.name}</span></div>
@@ -145,7 +146,7 @@ export default async function Dashboard() {
                   .map(({ b, day, kind }) => {
                     const a = b.apartmentId ? aptById.get(b.apartmentId) : undefined;
                     return (
-                      <Link key={`${b.id}-${kind}`} href={`/buchungen/${b.id}`} className="list-item">
+                      <Link key={`${b.id}-${kind}`} href={bookingPath(b)} className="list-item">
                         <DateChip iso={day} />
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontWeight: 600 }}>{guestName(b)}</div>
@@ -166,7 +167,7 @@ export default async function Dashboard() {
             ) : (
               <div className="list">
                 {upcoming.slice(0, 6).map((b) => (
-                  <Link key={b.id} href={`/buchungen/${b.id}`} className="list-item">
+                  <Link key={b.id} href={bookingPath(b)} className="list-item">
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 600 }}>{guestName(b)}</div>
                       <div className="muted small">{formatDate(b.arrival)} – {formatDate(b.departure)} · {b.apartmentId ? aptById.get(b.apartmentId)?.name : ""}</div>

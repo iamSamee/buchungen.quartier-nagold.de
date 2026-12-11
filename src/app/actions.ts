@@ -18,7 +18,7 @@ import * as offers from "@/lib/offers";
 import { DEFAULT_REVIEW_SUBJECT, DEFAULT_REVIEW_TEXT, saveReviewSettings } from "@/lib/reviews";
 import { withCodes } from "@/lib/confirmation";
 import { canSee, PAGES, PAGE_KEYS, type PageKey, type Role } from "@/lib/permissions";
-import { BLOCKING_STATUSES, normalizeSalutation, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
+import { BLOCKING_STATUSES, bookingPath, normalizeSalutation, STATUS_LABEL, type BookingExtra, type BookingStatus, type ExtraUnit, type PaymentStatus, type RateUnit } from "@/lib/types";
 
 // Textareas send CRLF line breaks; keep plain \n everywhere (PDF fonts cannot encode \r).
 const str = (fd: FormData, k: string, max = 2000) => String(fd.get(k) ?? "").replace(/\r\n?/g, "\n").trim().slice(0, max);
@@ -209,9 +209,9 @@ export async function saveBooking(_prev: FormState, fd: FormData): Promise<FormS
       result = `angebotFehler=${encodeURIComponent((err as Error).message)}`;
     }
     refreshAll();
-    redirect(`/buchungen/${bookingId}?gespeichert=1&${result}#angebot`);
+    redirect(`${bookingPath({ id: bookingId, status: input.status })}?gespeichert=1&${result}#angebot`);
   }
-  redirect(`/buchungen/${bookingId}?gespeichert=1`);
+  redirect(`${bookingPath({ id: bookingId, status: input.status })}?gespeichert=1`);
 }
 
 // ---------------------------------------------------------------------------
@@ -316,6 +316,16 @@ export async function saveGuestAction(_prev: FormState, fd: FormData): Promise<F
   return { ok: "Gespeichert." };
 }
 
+/** Zusatzleistungen of one booking (in a group: of this part). */
+export async function saveExtrasAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireBookings();
+  const b = repo.getBooking(int(fd, "id"));
+  if (!b) return GONE;
+  repo.updateBooking(b.id, { ...repo.toInput(b), extras: parseExtras(String(fd.get("extras") ?? "[]")) }, "Zusatzleistungen geändert");
+  refreshAll();
+  return { ok: "Gespeichert." };
+}
+
 /** Preis & Zahlung of one booking (in a group: of this part). */
 export async function savePriceAction(_prev: FormState, fd: FormData): Promise<FormState> {
   await requireBookings();
@@ -332,7 +342,6 @@ export async function savePriceAction(_prev: FormState, fd: FormData): Promise<F
   repo.updateBooking(b.id, {
     ...repo.toInput(b),
     priceOverrideCents,
-    extras: parseExtras(String(fd.get("extras") ?? "[]")),
     paymentStatus: PAYMENTS.includes(payment) ? payment : b.paymentStatus,
     paidCents: paid ?? 0,
     depositCents: deposit ?? 0,

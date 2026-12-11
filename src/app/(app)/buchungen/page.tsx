@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { bookingPath } from "@/lib/types";
 import { requirePage } from "@/lib/auth";
 import { isAdmin } from "@/lib/permissions";
 import { deleteBookingsAction } from "@/app/actions";
@@ -73,7 +74,7 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
                   <tr key={b.id} className="clickable">
                     {admin && <td><input type="checkbox" name="id" value={b.id} aria-label={`${guestName(b)} auswählen`} /></td>}
                     <td>
-                      <Link href={`/buchungen/${b.id}`} className="primary">{guestName(b)}</Link>
+                      <Link href={bookingPath(b)} className="primary">{guestName(b)}</Link>
                       <div className="muted small">{b.ref}{b.company && b.firstName ? ` · ${b.company}` : ""}</div>
                     </td>
                     <td className="nowrap">
