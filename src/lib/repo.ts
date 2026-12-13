@@ -138,6 +138,22 @@ export const setSetting = (key: string, value: string) =>
 export const DEFAULT_GOOGLE_REVIEW_URL = "https://search.google.com/local/writereview?placeid=ChIJnZljFhlbl0cRoSjPcbpm2oI";
 export const googleReviewUrl = () => getSetting("google_review_url", DEFAULT_GOOGLE_REVIEW_URL).trim();
 
+/** Signature below every email to guests (Einstellungen → Standardwerte). */
+export const DEFAULT_MAIL_SIGNATURE = "Ihr Team vom Quartier Nagold\nNobre Immobilienverwaltung GmbH\nTel.: 0711 25264624\nE-Mail: info@quartier-nagold.de";
+export const mailSignature = () => getSetting("mail_signature", "").trim() || DEFAULT_MAIL_SIGNATURE;
+/** Puts the signature under a text that ends with a greeting (or as its own paragraph); never twice. */
+export function withSignature(text: string): string {
+  const sig = mailSignature();
+  let t = text.trimEnd();
+  if (t.includes(sig)) return t;
+  // The text already ends with the signature's first line (e.g. "Ihr Team vom Quartier Nagold"): replace it.
+  const first = sig.split("\n")[0].trim();
+  if (first && t.endsWith(`\n${first}`)) t = t.slice(0, -first.length).trimEnd();
+  return /(Grüße|Gruß|Grüßen)$/.test(t) ? `${t}\n${sig}` : `${t}\n\n${sig}`;
+}
+/** Link to the door access system (e.g. SUITEe), shown next to the access codes. */
+export const accessSystemUrl = () => getSetting("access_system_url", "").trim();
+
 // --- Availability -----------------------------------------------------------------
 export type Conflict = { kind: "booking" | "block"; label: string; start: string; end: string; id: number };
 

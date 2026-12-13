@@ -25,8 +25,7 @@ vielen Dank, dass Sie bei uns im Quartier Nagold gewohnt haben. Wir hoffen, Sie 
 
 Wir würden uns sehr freuen, wenn Sie uns kurz auf Google bewerten. Das dauert nur eine Minute und hilft uns sehr.
 
-Freundliche Grüße
-Quartier Nagold`;
+Freundliche Grüße`;
 
 const LOOKBACK_DAYS = 7;
 const SEND_FROM_HOUR = 10;

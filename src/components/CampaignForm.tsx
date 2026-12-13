@@ -15,8 +15,7 @@ Sie haben wieder ein Projekt in der Region oder kennen jemanden, der eine Unterk
 
 Einfach auf diese E-Mail antworten oder anrufen: 0711 25264624
 
-Herzliche Grüße
-Ihr Team vom Quartier Nagold`;
+Herzliche Grüße`;
 
 export function CampaignForm({ past, all, ctaDefault }: { past: R[]; all: R[]; ctaDefault: { label: string; url: string } }) {
   const router = useRouter();
@@ -50,7 +49,7 @@ export function CampaignForm({ past, all, ctaDefault }: { past: R[]; all: R[]; c
           <div className="field">
             <label htmlFor="c-body">Text</label>
             <textarea id="c-body" name="body" className="textarea" rows={16} required defaultValue={TEMPLATE} />
-            <span className="muted small">Der Betreff erscheint als Überschrift über dem Text. Platzhalter: <code>{"{anrede}"}</code> wird zu „Sehr geehrte Frau Muster“ (ohne bekannte Anrede: „Guten Tag Max Muster“), <code>{"{vorname}"}</code> und <code>{"{name}"}</code> zum Namen. Logo und Abmeldelink kommen automatisch dazu.</span>
+            <span className="muted small">Der Betreff erscheint als Überschrift über dem Text. Platzhalter: <code>{"{anrede}"}</code> wird zu „Sehr geehrte Frau Muster“ (ohne bekannte Anrede: „Guten Tag Max Muster“), <code>{"{vorname}"}</code> und <code>{"{name}"}</code> zum Namen. Logo, Signatur (Einstellungen) und Abmeldelink kommen automatisch dazu.</span>
           </div>
           <div className="form-grid">
             <div className="field"><label htmlFor="c-cta-label">Button-Text</label><input id="c-cta-label" name="ctaLabel" className="input" maxLength={60} defaultValue={ctaDefault.label} /></div>

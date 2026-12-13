@@ -152,6 +152,8 @@ export type OfferSnapshot = {
   items?: OfferItem[];
 };
 export type OfferItem = {
+  /** Extras of this Quartier (label and amount), listed below it in the offer. */
+  extras?: { label: string; cents: number }[];
   bookingId: number;
   apartmentId: number;
   apartment: string;

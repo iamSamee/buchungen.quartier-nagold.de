@@ -4,7 +4,7 @@ import { requireBookings } from "@/lib/auth";
 import { canSee, isAdmin } from "@/lib/permissions";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { formatMoney } from "@/lib/pricing";
-import { getBooking, groupMembers, guestName, listEvents } from "@/lib/repo";
+import { accessSystemUrl, getBooking, groupMembers, guestName, listEvents } from "@/lib/repo";
 import { availabilityFor, editorData } from "@/lib/view";
 import { invoicesForBooking } from "@/lib/invoices";
 import { bookingPath, INVOICE_STATUS_LABEL } from "@/lib/types";
@@ -51,6 +51,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
   const folder = guestFolderInfo();
   const draft = confirmationDraft(b, !!folder);
   const ed = editorData();
+  const accessUrl = accessSystemUrl();
   const pricing = { apartments: ed.apartments, rates: ed.rates, seasons: ed.seasons, occupied: ed.occupied };
 
   return (
@@ -357,6 +358,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
           <AutoCard
             id="zugangscodes"
             title="Zugangscodes"
+            badge={accessUrl ? <a href={accessUrl} target="_blank" rel="noopener noreferrer" className="btn btn-sm">SUITEe öffnen ↗</a> : undefined}
             action={saveCodesAction}
             bookingId={b.id}
           >

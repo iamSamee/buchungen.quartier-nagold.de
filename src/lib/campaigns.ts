@@ -13,7 +13,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { db, transaction } from "./db";
 import { todayIso } from "./dates";
 import { appUrl, esc, guestMailHtml, reviewText, sendMail, type MailCta } from "./mail";
-import { getSetting, googleReviewUrl, setSetting } from "./repo";
+import { getSetting, googleReviewUrl, setSetting, withSignature } from "./repo";
+import { getIssuer } from "./invoices";
 import { listContacts } from "./contacts";
 import { greeting } from "./types";
 
@@ -146,7 +147,9 @@ export const DEFAULT_CTA: MailCta = { label: "Jetzt anfragen", url: "https://www
 
 /** `heading` is shown above the text (the subject without a "[Test]" prefix). */
 export function campaignMail(subject: string, body: string, to: Personal & { email: string }, cta: MailCta | null = null, heading = subject) {
-  const text = personalize(body, to);
+  // Older templates ended with a plain "Quartier Nagold" line; the signature replaces it.
+  const text = withSignature(personalize(body, to).trimEnd().replace(/\n\s*Quartier Nagold$/, ""));
+  const replyTo = getIssuer().email || undefined;
   const link = unsubscribeUrl(to.email);
   const footer = `Sie erhalten diese E-Mail, weil Sie bei uns zu Gast waren. Keine weiteren E-Mails dieser Art erhalten? <a href="${esc(link)}" style="color:#667085">Hier abmelden</a>.`;
   return {
@@ -156,6 +159,7 @@ export function campaignMail(subject: string, body: string, to: Personal & { ema
     // With a button the email stays simple (logo, heading, text, button); without one (e.g. the review request) the Google button is shown.
     html: guestMailHtml(text, { heading, cta, reviewUrl: cta ? "" : googleReviewUrl(), footerHtml: footer }),
     logo: true,
+    replyTo,
     headers: { "List-Unsubscribe": `<${unsubscribeUrl(to.email, true)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
   };
 }

@@ -686,8 +686,13 @@ export async function saveSettingsAction(_prev: FormState, fd: FormData): Promis
   if (deposit == null) return { error: "Bitte einen gültigen Betrag angeben." };
   const review = str(fd, "googleReviewUrl", 500);
   if (review && !/^https:\/\/[^\s]+$/.test(review)) return { error: "Der Bewertungslink muss mit https:// beginnen." };
+  const access = str(fd, "accessSystemUrl", 500);
+  if (access && !/^https?:\/\/[^\s]+$/.test(access)) return { error: "Der Link zum Zugangssystem muss mit https:// beginnen." };
   repo.setSetting("default_deposit_cents", String(deposit));
   repo.setSetting("google_review_url", review);
+  repo.setSetting("access_system_url", access);
+  const signature = str(fd, "mailSignature", 1000);
+  repo.setSetting("mail_signature", signature === repo.DEFAULT_MAIL_SIGNATURE ? "" : signature);
   refreshAll();
   return { ok: "Gespeichert." };
 }

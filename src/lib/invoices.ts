@@ -15,7 +15,7 @@ import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf
 import { db, transaction } from "./db";
 import { addDays, formatDate, nightsBetween, nightsLabel, todayIso } from "./dates";
 import { extraMultiplier, formatMoney, vatOfGross } from "./pricing";
-import { getBooking, getSetting, groupMembers, guestName, listApartments, setSetting } from "./repo";
+import { getBooking, getSetting, groupMembers, guestName, listApartments, mailSignature, setSetting } from "./repo";
 import type { Invoice, InvoiceLine, InvoiceStatus, Issuer } from "./types";
 
 type Row = Record<string, unknown>;
@@ -247,8 +247,7 @@ ${due > 0 ? `Bitte überweisen Sie den offenen Betrag von ${formatMoney(due)} bi
 Bei Fragen sind wir gerne für Sie da.
 
 Freundliche Grüße
-${inv.issuer.owner || inv.issuer.name}
-${inv.issuer.name}${inv.issuer.phone ? `\nTel. ${inv.issuer.phone}` : ""}`;
+${mailSignature()}`;
   return { subject: `Ihre Rechnung ${inv.number} – ${inv.issuer.name}`, text };
 }
 

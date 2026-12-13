@@ -11,11 +11,11 @@ import "server-only";
 import { formatDate, nightsBetween, nightsLabel } from "./dates";
 import { getIssuer } from "./invoices";
 import { formatMoney } from "./pricing";
-import { listApartments } from "./repo";
+import { listApartments, mailSignature } from "./repo";
 import { greeting, type Booking } from "./types";
 
 export const CODES_TOKEN = "[Zugangscodes]";
-const CODES_TITLE = "Ihre Zugangscodes";
+const CODES_TITLE = "Ihr Zugangscode";
 
 type B = Booking & { totalCents: number };
 
@@ -42,14 +42,14 @@ vielen Dank für Ihre Buchung. Hiermit bestätigen wir Ihren Aufenthalt im ${iss
 
 ${details}
 
-Mit diesen Codes gelangen Sie in Ihr Quartier:
+Mit diesem Code öffnen Sie sowohl die Haustür als auch die Tür zu Ihrem Quartier:
 
 ${CODES_TOKEN}
 
 ${withGuestFolder ? "Alle wichtigen Informationen zu Ihrem Aufenthalt finden Sie in der angehängten Gästemappe.\n\n" : ""}Bei Fragen sind wir gerne für Sie da. Wir wünschen Ihnen eine gute Anreise!
 
 Freundliche Grüße
-${issuer.owner ? `${issuer.owner}\n` : ""}${issuer.name}${issuer.phone ? `\nTel. ${issuer.phone}` : ""}`;
+${mailSignature()}`;
 
   return { subject: `Buchungsbestätigung ${b.ref} – ${issuer.name}`, text };
 }

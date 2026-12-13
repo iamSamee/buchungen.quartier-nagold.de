@@ -112,7 +112,9 @@ export function buildGroupOffer(lead: B, validDays = getOfferSettings().validDay
     if (repo.findConflicts(m.apartmentId, m.arrival, m.departure, m.id).length)
       problems.push(`${one.apartment} ist in diesem Zeitraum inzwischen belegt. Bitte ein anderes wählen.`);
     if (one.totalCents <= 0) problems.push(`Für ${one.apartment} ist kein Preis berechnet. Bitte bei „Preis & Zahlung“ prüfen.`);
-    items.push({ bookingId: m.id, apartmentId: one.apartmentId, apartment: one.apartment, guests: one.guests, lines: one.lines, totalCents: one.totalCents, depositCents: one.depositCents });
+    // Extras are the last lines of the quote.
+    const extras = m.extras.length ? one.lines.slice(-m.extras.length) : [];
+    items.push({ bookingId: m.id, apartmentId: one.apartmentId, apartment: one.apartment, guests: one.guests, lines: one.lines, extras, totalCents: one.totalCents, depositCents: one.depositCents });
   });
   if (problems.length) return { offer: null, problems };
   if (!group) return { offer: buildOffer(lead, lead.apartmentId as number, validDays), problems };
@@ -146,7 +148,6 @@ const zeitraum = (o: Pick<OfferSnapshot, "arrival" | "departure">) => `${formatD
 /** Subject and text with the placeholders filled in; the text keeps OFFER_TOKEN where the price box goes. */
 export function offerDraft(b: B, offer: OfferSnapshot) {
   const cfg = getOfferSettings();
-  const issuer = getIssuer();
   const fill = (t: string) =>
     t
       .replaceAll("{anrede}", greeting(b))
@@ -155,9 +156,7 @@ export function offerDraft(b: B, offer: OfferSnapshot) {
       .replaceAll("{quartier}", offer.apartment)
       .replaceAll("{zeitraum}", zeitraum(offer))
       .replaceAll("{gueltig_bis}", formatDate(offer.validUntil));
-  const signature = [issuer.owner, issuer.name, issuer.phone ? `Tel. ${issuer.phone}` : ""].filter(Boolean).join("\n");
-  const text = fill(cfg.text).trimEnd();
-  return { subject: fill(cfg.subject), text: signature && !text.endsWith(issuer.name) ? `${text}\n${signature}` : text };
+  return { subject: fill(cfg.subject), text: repo.withSignature(fill(cfg.text)) };
 }
 
 /** The price box: in the HTML as a table, in the plain text as lines. */
@@ -171,7 +170,14 @@ export function offerBox(offer: OfferSnapshot): { box: MailBox; plain: string } 
     { label: "Abreise", value: formatDate(offer.departure) },
     { label: "Aufenthalt", value: `${nightsLabel(nights)}, ${persons(offer.guests)}${items.length ? `, ${items.length} Quartiere` : ""}` },
     ...(items.length
-      ? items.map((x) => ({ label: `${x.apartment} (${persons(x.guests)})`, value: formatMoney(x.totalCents) }))
+      ? items.flatMap((x) => {
+          const extras = x.extras ?? [];
+          const stay = x.totalCents - extras.reduce((t, e) => t + e.cents, 0);
+          return [
+            { label: `${x.apartment} (${persons(x.guests)})`, value: formatMoney(stay) },
+            ...extras.map((e) => ({ label: `+ ${e.label}`, value: formatMoney(e.cents) })),
+          ];
+        })
       : offer.lines.map((l) => ({ label: l.label, value: formatMoney(l.cents) }))),
     { label: "Gesamtpreis", value: formatMoney(offer.totalCents), strong: true },
     ...(offer.depositCents > 0 ? [{ label: "Kaution (wird zurückerstattet)", value: formatMoney(offer.depositCents) }] : []),

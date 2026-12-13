@@ -4,7 +4,7 @@ import { canSee, isAdmin, PAGES, ROLE_LABEL } from "@/lib/permissions";
 import { UserForm } from "@/components/UserForm";
 import { Icon } from "@/components/Icons";
 import { centsToInput } from "@/lib/pricing";
-import { getSetting, googleReviewUrl } from "@/lib/repo";
+import { accessSystemUrl, DEFAULT_MAIL_SIGNATURE, getSetting, googleReviewUrl, mailSignature } from "@/lib/repo";
 import { changePasswordAction, deleteGuestFolderAction, deleteUserAction, resendInviteAction, logout, saveInvoiceSettingsAction, saveCleaningSettingsAction, saveOfferSettingsAction, saveReviewSettingsAction, saveSettingsAction, uploadGuestFolderAction } from "@/app/actions";
 import { getReviewSettings } from "@/lib/reviews";
 import { getOfferSettings, OFFER_TOKEN } from "@/lib/offers";
@@ -96,6 +96,16 @@ export default async function SettingsPage() {
                   Erscheint als Button „Jetzt auf Google bewerten“ in Rechnungsmails und in der Bewertungsanfrage nach Abreise. Leer lassen, um ihn auszublenden.{" "}
                   {googleReviewUrl() && <a href={googleReviewUrl()} target="_blank" rel="noopener noreferrer">Link testen</a>}
                 </span>
+              </div>
+              <div className="field">
+                <label htmlFor="s-signature">E-Mail-Signatur</label>
+                <textarea id="s-signature" name="mailSignature" className="textarea" rows={4} defaultValue={mailSignature()} placeholder={DEFAULT_MAIL_SIGNATURE} />
+                <span className="muted small">Steht unter jeder E-Mail an Gäste: Angebot, Buchungsbestätigung, Rechnung, Bewertungsanfrage und Werbemails.</span>
+              </div>
+              <div className="field">
+                <label htmlFor="s-access">Link zum Zugangssystem (SUITEe)</label>
+                <input id="s-access" name="accessSystemUrl" type="url" className="input" defaultValue={accessSystemUrl()} placeholder="https://…" />
+                <span className="muted small">Auf jeder Buchung erscheint neben „Zugangscodes“ ein Button „SUITEe öffnen“. Leer lassen, um ihn auszublenden.</span>
               </div>
               <div><button className="btn btn-primary">Speichern</button></div>
             </ActionForm>

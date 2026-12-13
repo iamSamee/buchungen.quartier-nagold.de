@@ -110,7 +110,8 @@ export function calculateQuote(input: {
 
   const overridden = input.priceOverrideCents != null;
   const accommodation = overridden ? (input.priceOverrideCents as number) : calculated;
-  if (overridden) lines.push({ label: "Übernachtung (manueller Preis)", cents: accommodation });
+  // A manual price replaces the calculated lines (otherwise the guest would see both).
+  if (overridden) lines.splice(0, lines.length, { label: "Übernachtung", cents: accommodation });
 
   let extrasCents = 0;
   for (const e of input.extras) {

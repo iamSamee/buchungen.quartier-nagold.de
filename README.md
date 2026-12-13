@@ -147,6 +147,16 @@ die Personen geben.
 - Kalender, Reinigung, Zugangscodes und Buchungsbestätigung bleiben pro Quartier.
 - Eine Rechnung für alle Quartiere der Gruppe (abgelegt bei der Hauptanfrage).
 
+## E-Mails an Gäste
+
+- Signatur: Einstellungen → Standardwerte → „E-Mail-Signatur“. Steht unter Angebot,
+  Buchungsbestätigung, Rechnung, Bewertungsanfrage und Werbemails.
+- Antworten: Alle Gäste-Mails haben als Antwortadresse (Reply-To) die E-Mail aus
+  Einstellungen → Rechnungsdaten. Klickt ein Gast auf „Antworten“, landet die Mail dort.
+- Angebote mit mehreren Quartieren listen die Zusatzleistungen unter dem jeweiligen Quartier.
+- Zugangssystem: Einstellungen → Standardwerte → „Link zum Zugangssystem (SUITEe)“. Dann
+  steht neben „Zugangscodes“ ein Button „SUITEe öffnen“.
+
 ## Buchung ändern
 
 Es gibt keine eigene Bearbeiten-Seite und keine Speichern-Buttons. Auf der
