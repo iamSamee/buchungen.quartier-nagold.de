@@ -16,7 +16,7 @@ import { db, transaction } from "./db";
 import { addDays, formatDate, nightsBetween, nightsLabel, todayIso } from "./dates";
 import { extraMultiplier, formatMoney, vatOfGross } from "./pricing";
 import { getBooking, getSetting, groupMembers, guestName, listApartments, mailSignature, setSetting } from "./repo";
-import type { Invoice, InvoiceLine, InvoiceStatus, Issuer } from "./types";
+import { greeting, type Invoice, type InvoiceLine, type InvoiceStatus, type Issuer } from "./types";
 
 type Row = Record<string, unknown>;
 const s = (v: unknown) => (v == null ? "" : String(v));
@@ -235,8 +235,8 @@ export function invoiceTotals(inv: Pick<Invoice, "lines" | "totalCents" | "paidB
 }
 
 // --- Email ----------------------------------------------------------------------------------
-export function invoiceEmail(inv: Invoice, guestFirstName = "") {
-  const hello = guestFirstName ? `Guten Tag ${guestFirstName},` : "Guten Tag,";
+export function invoiceEmail(inv: Invoice, guest?: { salutation?: string; firstName?: string; lastName?: string } | null) {
+  const hello = `${greeting(guest ?? {})},`;
   const due = invoiceTotals(inv).due;
   const text = `${hello}
 

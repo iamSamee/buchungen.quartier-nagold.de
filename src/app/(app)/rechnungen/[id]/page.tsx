@@ -24,7 +24,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const created = (await searchParams).neu;
   const booking = inv.bookingId ? getBooking(inv.bookingId) : null;
   const totals = invoiceTotals(inv);
-  const mail = invoiceEmail(inv, booking?.firstName);
+  const mail = invoiceEmail(inv, booking);
   const missing = missingIssuerFields(inv.issuer);
 
   return (
