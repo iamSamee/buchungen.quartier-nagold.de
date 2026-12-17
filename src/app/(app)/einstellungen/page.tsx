@@ -103,11 +103,6 @@ export default async function SettingsPage() {
                 <span className="muted small">Steht unter jeder E-Mail an Gäste: Angebot, Buchungsbestätigung, Rechnung, Bewertungsanfrage und Werbemails.</span>
               </div>
               <div className="field">
-                <label htmlFor="s-team">Team-Adressen</label>
-                <input id="s-team" name="teamEmails" className="input" defaultValue={getSetting("team_emails", "")} placeholder="info@quartier-nagold.de, service@quartier-nagold.de" />
-                <span className="muted small">Mehrere Adressen mit Komma trennen. Bekommen die Nachricht, wenn ein Gast ein Angebot annimmt oder ablehnt, und die Kopie (BCC) von Angeboten, Buchungsbestätigungen und Rechnungen. Leer: die E-Mail aus den Rechnungsdaten.</span>
-              </div>
-              <div className="field">
                 <label htmlFor="s-access">Link zum Zugangssystem (SUITEe)</label>
                 <input id="s-access" name="accessSystemUrl" type="url" className="input" defaultValue={accessSystemUrl()} placeholder="https://…" />
                 <span className="muted small">Auf jeder Buchung erscheint neben „Zugangscodes“ ein Button „SUITEe öffnen“. Leer lassen, um ihn auszublenden.</span>

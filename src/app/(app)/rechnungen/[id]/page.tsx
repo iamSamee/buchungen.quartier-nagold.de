@@ -111,7 +111,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
               ) : (
                 <SendInvoiceForm
                   taxBcc={getInvoiceSettings().bcc}
-                  copyTo={teamEmails().join(", ") || user.email}
+                  copyTo={teamEmails().join(", ")}
                   id={inv.id}
                   to={inv.sentTo || inv.recipientEmail}
                   subject={mail.subject}

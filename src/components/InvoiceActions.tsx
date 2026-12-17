@@ -13,7 +13,7 @@ export function SendInvoiceForm({ id, to, subject, text, sentInfo, taxBcc, copyT
       <div className="field"><label htmlFor="m-to">An</label><input id="m-to" name="to" type="email" className="input" defaultValue={to} required /></div>
       <div className="field"><label htmlFor="m-subject">Betreff</label><input id="m-subject" name="subject" className="input" defaultValue={subject} required /></div>
       <div className="field"><label htmlFor="m-text">Text</label><textarea id="m-text" name="text" className="textarea" rows={11} defaultValue={text} required /></div>
-      <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an {copyTo} (BCC)</label>
+      {copyTo && <p className="muted small">Kopie (BCC) geht an {copyTo}.</p>}
       {taxBcc && <label className="check small"><input type="checkbox" name="taxCopy" defaultChecked /> Kopie an Steuerberater (BCC: {taxBcc})</label>}
       <div className="row">
         <button className="btn btn-primary">{sentInfo ? "Erneut senden" : "Rechnung senden"}</button>

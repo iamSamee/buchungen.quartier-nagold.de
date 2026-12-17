@@ -153,9 +153,10 @@ die Personen geben.
   Buchungsbestätigung, Rechnung, Bewertungsanfrage und Werbemails.
 - Antworten: Alle Gäste-Mails haben als Antwortadresse (Reply-To) die E-Mail aus
   Einstellungen → Rechnungsdaten. Klickt ein Gast auf „Antworten“, landet die Mail dort.
-- Team-Adressen: Einstellungen → Standardwerte (mehrere mit Komma). Bekommen die Nachricht,
-  wenn ein Gast ein Angebot annimmt oder ablehnt, und mit „Kopie an … (BCC)“ eine Kopie von
-  Angebot, Buchungsbestätigung und Rechnung. Leer: die E-Mail aus den Rechnungsdaten.
+- Kopien: Angebot, Buchungsbestätigung und Rechnung gehen immer in Kopie (BCC) an
+  info@ und service@quartier-nagold.de, egal wer angemeldet ist. Dorthin gehen auch die
+  Nachrichten, wenn ein Gast ein Angebot annimmt oder ablehnt. Ändern: TEAM_EMAILS in
+  src/lib/invoices.ts.
 - Angebote mit mehreren Quartieren listen die Zusatzleistungen unter dem jeweiligen Quartier.
 - Zugangssystem: Einstellungen → Standardwerte → „Link zum Zugangssystem (SUITEe)“. Dann
   steht neben „Zugangscodes“ ein Button „SUITEe öffnen“.

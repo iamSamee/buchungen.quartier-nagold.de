@@ -28,7 +28,7 @@ export type DetailSearch = { gespeichert?: string; angebot?: string; angebotFehl
 export async function BookingDetail({ id, section, sp }: { id: number; section: "anfragen" | "buchungen"; sp: DetailSearch }) {
   const user = await requireBookings();
   const invoicesAllowed = canSee(user, "rechnungen");
-  const copyTo = teamEmails().join(", ") || user.email;
+  const copyTo = teamEmails().join(", ");
   const b = getBooking(id);
   if (!b) notFound();
   const path = bookingPath(b);
@@ -190,7 +190,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
                       <textarea id="o-text" name="text" className="textarea" rows={13} defaultValue={offerText.text} required />
                       <span className="muted small">Die Zeile <code>{OFFER_TOKEN}</code> wird durch die Preisübersicht ersetzt. Darunter kommen die Buttons „Angebot annehmen“ und „Ablehnen“.</span>
                     </div>
-                    <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an {copyTo} (BCC)</label>
+                    {copyTo && <p className="muted small">Kopie (BCC) geht an {copyTo}.</p>}
                     <div>
                       <ResendGuardButton
                         sentAt={b.offerSentAt}
@@ -237,7 +237,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
                   ) : (
                     <p className="alert alert-warning small">Es ist noch keine Gästemappe hinterlegt. <Link href="/einstellungen#gaestemappe">In den Einstellungen hochladen</Link></p>
                   )}
-                  <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an {copyTo} (BCC)</label>
+                  {copyTo && <p className="muted small">Kopie (BCC) geht an {copyTo}.</p>}
                   <div><button className="btn btn-primary">{b.confirmationSentAt ? "Erneut senden" : "Bestätigung senden"}</button></div>
                 </ActionForm>
                 </EditLock>
