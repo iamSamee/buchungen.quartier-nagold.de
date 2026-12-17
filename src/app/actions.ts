@@ -28,6 +28,8 @@ const int = (fd: FormData, k: string, fallback = 0) => {
 };
 const refreshAll = () => revalidatePath("/", "layout");
 const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(e);
+/** BCC for "Kopie an das Team": the team addresses (Einstellungen), else the signed-in user. */
+const teamCopy = (fallback: string) => invoices.teamEmails().join(", ") || fallback;
 
 // --- Login & password ------------------------------------------------------------------
 export type FormState = { error?: string; fieldErrors?: Record<string, string>; ok?: string };
@@ -384,7 +386,7 @@ export async function sendOfferAction(_prev: FormState, fd: FormData): Promise<F
       to: to || undefined,
       subject: str(fd, "subject", 200) || undefined,
       text: str(fd, "text", 5000) || undefined,
-      bcc: fd.get("copy") === "on" ? user.email : undefined,
+      bcc: fd.get("copy") === "on" ? teamCopy(user.email) : undefined,
     });
     refreshAll();
     return { ok: `Angebot an ${r.to} gesendet.` };
@@ -529,7 +531,7 @@ export async function sendConfirmationAction(_prev: FormState, fd: FormData): Pr
   try {
     await sendMail({
       to,
-      bcc: fd.get("copy") === "on" ? user.email : undefined,
+      bcc: fd.get("copy") === "on" ? teamCopy(user.email) : undefined,
       replyTo: issuer.email || undefined,
       subject,
       text: mail.plain,
@@ -691,6 +693,10 @@ export async function saveSettingsAction(_prev: FormState, fd: FormData): Promis
   repo.setSetting("default_deposit_cents", String(deposit));
   repo.setSetting("google_review_url", review);
   repo.setSetting("access_system_url", access);
+  const team = str(fd, "teamEmails", 500).split(/[\s,;]+/).filter(Boolean);
+  const badTeam = team.find((e) => !validEmail(e));
+  if (badTeam) return { error: `Die Team-Adresse „${badTeam}“ sieht nicht vollständig aus.` };
+  repo.setSetting("team_emails", team.join(", "));
   const signature = str(fd, "mailSignature", 1000);
   repo.setSetting("mail_signature", signature === repo.DEFAULT_MAIL_SIGNATURE ? "" : signature);
   refreshAll();
@@ -814,7 +820,7 @@ export async function sendInvoiceAction(_prev: FormState, fd: FormData): Promise
   if (!validEmail(to)) return { error: "Bitte eine gültige Empfänger-Adresse angeben." };
   if (!subject || !text) return { error: "Bitte Betreff und Text ausfüllen." };
   const taxBcc = invoices.getInvoiceSettings().bcc;
-  const bcc = [fd.get("copy") === "on" ? user.email : "", fd.get("taxCopy") === "on" ? taxBcc : ""].filter(Boolean);
+  const bcc = [fd.get("copy") === "on" ? teamCopy(user.email) : "", fd.get("taxCopy") === "on" ? taxBcc : ""].filter(Boolean);
   try {
     const pdf = await invoices.renderInvoicePdf(inv);
     await sendMail({

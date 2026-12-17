@@ -47,6 +47,16 @@ export function getIssuer(): Issuer {
     return ISSUER_DEFAULTS;
   }
 }
+/**
+ * Team inbox(es): get the note when a guest accepts or declines an offer, and the copy (BCC)
+ * of offers, confirmations and invoices. Setting "team_emails"; falls back to the Rechnungsdaten email.
+ */
+export function teamEmails(): string[] {
+  const list = getSetting("team_emails", "").split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean);
+  if (list.length) return [...new Set(list.map((e) => e.toLowerCase()))];
+  const own = getIssuer().email.trim();
+  return own ? [own] : [];
+}
 export const saveIssuer = (i: Issuer) => setSetting("invoice_issuer", JSON.stringify(i));
 
 /** bcc: copy of every sent invoice, e.g. the tax advisor's upload address. */

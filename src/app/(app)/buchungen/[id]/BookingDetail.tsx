@@ -6,7 +6,7 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import { formatMoney } from "@/lib/pricing";
 import { accessSystemUrl, getBooking, groupMembers, guestName, listEvents } from "@/lib/repo";
 import { availabilityFor, editorData } from "@/lib/view";
-import { invoicesForBooking } from "@/lib/invoices";
+import { invoicesForBooking, teamEmails } from "@/lib/invoices";
 import { bookingPath, INVOICE_STATUS_LABEL } from "@/lib/types";
 import { addNote, removeBooking, removeGroupMemberAction, saveCodesAction, saveExtrasAction, saveGuestAction, savePriceAction, saveStayAction, sendCleaningJobAction, sendConfirmationAction, sendOfferAction } from "@/app/actions";
 import { buildGroupOffer, offerBox, offerDraft, offerLead, OFFER_TOKEN } from "@/lib/offers";
@@ -28,6 +28,7 @@ export type DetailSearch = { gespeichert?: string; angebot?: string; angebotFehl
 export async function BookingDetail({ id, section, sp }: { id: number; section: "anfragen" | "buchungen"; sp: DetailSearch }) {
   const user = await requireBookings();
   const invoicesAllowed = canSee(user, "rechnungen");
+  const copyTo = teamEmails().join(", ") || user.email;
   const b = getBooking(id);
   if (!b) notFound();
   const path = bookingPath(b);
@@ -189,7 +190,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
                       <textarea id="o-text" name="text" className="textarea" rows={13} defaultValue={offerText.text} required />
                       <span className="muted small">Die Zeile <code>{OFFER_TOKEN}</code> wird durch die Preisübersicht ersetzt. Darunter kommen die Buttons „Angebot annehmen“ und „Ablehnen“.</span>
                     </div>
-                    <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an mich (BCC)</label>
+                    <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an {copyTo} (BCC)</label>
                     <div>
                       <ResendGuardButton
                         sentAt={b.offerSentAt}
@@ -236,7 +237,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
                   ) : (
                     <p className="alert alert-warning small">Es ist noch keine Gästemappe hinterlegt. <Link href="/einstellungen#gaestemappe">In den Einstellungen hochladen</Link></p>
                   )}
-                  <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an mich (BCC)</label>
+                  <label className="check small"><input type="checkbox" name="copy" defaultChecked /> Kopie an {copyTo} (BCC)</label>
                   <div><button className="btn btn-primary">{b.confirmationSentAt ? "Erneut senden" : "Bestätigung senden"}</button></div>
                 </ActionForm>
                 </EditLock>
@@ -358,7 +359,7 @@ export async function BookingDetail({ id, section, sp }: { id: number; section: 
           <AutoCard
             id="zugangscodes"
             title="Zugangscodes"
-            badge={accessUrl ? <a href={accessUrl} target="_blank" rel="noopener noreferrer" className="btn btn-sm">SUITEe öffnen ↗</a> : undefined}
+            badge={accessUrl ? <a href={accessUrl} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-primary">SUITEe öffnen ↗</a> : undefined}
             action={saveCodesAction}
             bookingId={b.id}
           >

@@ -5,7 +5,7 @@ import { isAdmin } from "@/lib/permissions";
 import { deleteInvoiceAction } from "@/app/actions";
 import { ConfirmButton } from "@/components/forms";
 import { formatDate, formatDateTime } from "@/lib/dates";
-import { getInvoice, getInvoiceSettings, invoiceEmail, invoiceTotals, missingIssuerFields } from "@/lib/invoices";
+import { getInvoice, getInvoiceSettings, teamEmails, invoiceEmail, invoiceTotals, missingIssuerFields } from "@/lib/invoices";
 import { mailConfigured } from "@/lib/mail";
 import { formatMoney } from "@/lib/pricing";
 import { getBooking } from "@/lib/repo";
@@ -111,6 +111,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
               ) : (
                 <SendInvoiceForm
                   taxBcc={getInvoiceSettings().bcc}
+                  copyTo={teamEmails().join(", ") || user.email}
                   id={inv.id}
                   to={inv.sentTo || inv.recipientEmail}
                   subject={mail.subject}

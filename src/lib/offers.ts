@@ -26,7 +26,7 @@
 import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { addDays, formatDate, nightsBetween, nightsLabel, todayIso } from "./dates";
-import { getIssuer } from "./invoices";
+import { getIssuer, teamEmails } from "./invoices";
 import { appUrl, fromAddress, guestMailHtml, sendMail, type MailBox } from "./mail";
 import { calculateQuote, formatMoney } from "./pricing";
 import * as repo from "./repo";
@@ -319,8 +319,7 @@ export async function answerOffer(b: string, t: string, answer: "accept" | "decl
 
 /** Short note to the owner, so an answer is not missed. A failed email does not undo the answer. */
 async function notifyOwner(b: B, offer: OfferSnapshot, answer: "accepted" | "declined", confirmed: boolean) {
-  const issuer = getIssuer();
-  const to = issuer.email || fromAddress();
+  const to = teamEmails().join(", ") || fromAddress();
   if (!to) return;
   const guest = repo.guestName(b);
   const link = `${appUrl()}/${confirmed ? "buchungen" : "anfragen"}/${b.id}`;
